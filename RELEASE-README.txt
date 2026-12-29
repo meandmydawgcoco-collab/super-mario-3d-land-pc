@@ -22,6 +22,8 @@ Odyssey options, BETA: this part is new, expect a rough edge here and there. The
     On, with your Odyssey files  the same moves with Mario's real Odyssey animations and the real Cappy, read from
                                your own copy of Super Mario Odyssey: pick the folder with its files (romfs)
   Cappy ........................ on or off. Off keeps the cap on Mario's head, all other moves stay
+  Captures ..................... throw Cappy at a Goomba, Paragoomba, Bullet Bill, Banzai Bill or Cheep Cheep and Mario
+                                 takes it over. A jumps, flies up or swims up, X or Y is faster (or down in the water), crouch lets go
   Quicker pipes ................ roll or ground pound into a pipe to go straight in. With Odyssey's pipe sounds if you picked your files
   Odyssey sounds ............... Mario's moves, Cappy, pipes and water sound like in Odyssey. Only with your Odyssey files:
                                it reads the folder SoundData next to ObjectData. Luigi keeps his own voice
@@ -40,9 +42,11 @@ Odyssey options, BETA: this part is new, expect a rough edge here and there. The
   Bubble rescue ................ a fall into a pit costs one heart or the power-up, and a bubble brings Mario back. Not out of lava
   Mini map ..................... the level around Mario from above, with coins, Star Medals, moons, enemies, pipes and flags
   Speedrun timer ............... times every level to the flagpole. The best ones are in odyssey-times.txt, next to the moons
+  Ghost of the best run ........ your fastest run through a level comes along as a ghost, from the second time on
   Snapshot mode ................ down on the D-pad stops the game for a picture. Sticks move and turn, L and R zoom,
                                left and right tilt, X starts over, B goes on
   Daredevil / Moon gravity / Night ... one hit and it's over / jumps like in the Moon Kingdom / the sun is down everywhere
+  Super speed / Mirror mode .... Mario runs almost twice as fast / every level the other way round, left is right
 
 Moves:
   Run without holding a button, double and triple jump, longer long jump, high backflip and side flip

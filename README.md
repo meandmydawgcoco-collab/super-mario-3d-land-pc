@@ -30,6 +30,7 @@ The extras are in five lists that open and close: Moves and Cappy, Power Moons, 
 | --- | --- |
 | **Mario moves like in Odyssey** | **Off** · **On** (animations made for this port, no other files needed) · **On, with your Odyssey files** (the real animations and the real Cappy, read from your own copy of Super Mario Odyssey) |
 | **Cappy** | On or off. Off keeps the cap on Mario's head, all the other moves stay |
+| **Captures** | With your Odyssey files. Throw Cappy at a Goomba, Paragoomba, Bullet Bill, Banzai Bill or Cheep Cheep and Mario takes it over: Goombas stack, Paragoombas and bills fly, Cheep Cheeps swim. Crouch lets go |
 | **Quicker pipes** | Roll or ground pound into a pipe to go straight in |
 | **Odyssey sounds** | Mario's moves, Cappy, pipes and water sound like in Odyssey, read from your own files (`SoundData` next to `ObjectData`). Luigi keeps his own voice |
 | **Cappy with every power-up** | Cappy goes with fire, Tanooki, boomerang and the rest too: X throws him, Y stays the power-up's own |
@@ -43,15 +44,18 @@ The extras are in five lists that open and close: Moves and Cappy, Power Moons, 
 | **Bubble rescue** | A fall into a pit costs one heart (or the power-up), and a bubble carries Mario back to safe ground. Lava is still lava |
 | **Mini map** | The level around Mario from above: its ground, coins, Star Medals, moons, enemies, pipes and flags |
 | **Speedrun timer** | Times every level to the flagpole and keeps your best time |
+| **Ghost of the best run** | Your fastest run through a level comes along as a ghost, from the second time on |
 | **Snapshot mode** | Down on the D-pad stops the game, and you take your picture from anywhere |
 | **Daredevil** | One hit and it's over |
 | **Moon gravity** | Mario jumps and falls like in the Moon Kingdom |
 | **Night** | The sun is down in every level |
+| **Super speed** | With the Odyssey moves on. Mario runs almost twice as fast |
+| **Mirror mode** | Every level the other way round, left is right |
 
 Moves: running without a button, double and triple jump, long jump, backflip, side flip, ground-pound jump, dive, belly slide, roll
 and roll boost, spin and spin jump, grabbing ledges (along them and up), swimming, and Cappy: throw, hold, up, low, around you, at the
 nearest enemy, bouncing on him, the extra jump as you catch him, dive, bounce, dive chains, and the vault trick jump (hold him out, ground pound, roll into him).
-Not included: capturing enemies, picking things up, 8-bit pipes, two-player Cappy. Fire, Tanooki, Boomerang and the other suits keep their own buttons.
+Not included: capturing other enemies, picking things up, 8-bit pipes, two-player Cappy. Fire, Tanooki, Boomerang and the other suits keep their own buttons.
 With your Odyssey files Mario also takes hits like in Odyssey (thrown back, without the game stopping), and dozes off when you leave him alone.
 The full list of buttons is in [RELEASE-README.txt](RELEASE-README.txt).
 

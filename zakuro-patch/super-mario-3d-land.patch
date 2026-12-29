@@ -738,10 +738,10 @@ index 0000000..82c41e5
 +}
 diff --git a/crates/zakuro-core/src/cappy.rs b/crates/zakuro-core/src/cappy.rs
 new file mode 100644
-index 0000000..b1d215f
+index 0000000..92e1bc0
 --- /dev/null
 +++ b/crates/zakuro-core/src/cappy.rs
-@@ -0,0 +1,457 @@
+@@ -0,0 +1,480 @@
 +//! Cappy for the Odyssey-style movement: Mario's own cap out of the game's memory, w/ eyes, drawn in place of the boomerang
 +//! while the throw is Cappy's. The boomerang's model stays as it is: only where its draw commands lie and how long they are
 +//! changes, and both go back when Cappy returns. Mario is bareheaded meanwhile, the game has his hair ready and hidden.
@@ -815,6 +815,29 @@ index 0000000..b1d215f
 +    let (resource, parts) = (system.memory.read32(at + 8), system.memory.read32(at + 0x174));
 +    let right = mapped(system, resource) && mapped(system, parts) && system.memory.read32(resource + 4) == u32::from_le_bytes(*b"CMDL") && system.memory.read32(parts + 4) == u32::from_le_bytes(*b"SOBJ");
 +    right.then_some((resource, parts))
++}
++
++/// every part of the model a player wears out of sight, for this picture. `hidden` keeps which ones were to be seen
++pub(crate) fn hide(system: &mut System, actor: u32, hidden: &mut Vec<u32>) {
++    let Some((resource, parts)) = model(system, actor) else { return };
++    let count = system.memory.read32(resource + 0xB4).min(16);
++    for at in (0..count).map(|i| parts + 0x88 * i + 0x24) {
++        if mapped(system, at) && system.memory.read32(at - 0x20) == u32::from_le_bytes(*b"SOBJ") && system.memory.read8(at) == 1 {
++            system.memory.write8(at, 0);
++            if !hidden.contains(&at) {
++                hidden.push(at);
++            }
++        }
++    }
++}
++
++/// and back
++pub(crate) fn show_again(system: &mut System, hidden: &mut Vec<u32>) {
++    for at in hidden.drain(..) {
++        if mapped(system, at) && system.memory.read32(at - 0x20) == u32::from_le_bytes(*b"SOBJ") {
++            system.memory.write8(at, 1);
++        }
++    }
 +}
 +
 +/// the joints of the model a player wears, by name: turned and placed against the one each hangs on
@@ -1198,6 +1221,411 @@ index 0000000..b1d215f
 +    }
 +    let place = [12, 28, 44].map(|i| float(system, at + i));
 +    place.iter().zip(near).all(|(a, b)| (a - b).abs() < 300.0).then_some(place)
++}
+diff --git a/crates/zakuro-core/src/capture.rs b/crates/zakuro-core/src/capture.rs
+new file mode 100644
+index 0000000..005149c
+--- /dev/null
++++ b/crates/zakuro-core/src/capture.rs
+@@ -0,0 +1,399 @@
++//! Capturing in Super Mario 3D Land, like in Super Mario Odyssey: Cappy lands on a creature's head and Mario is it. The game's
++//! own creature stays what's seen, w/ its own animations. It thinks nothing meanwhile and goes where Mario goes, who walks and
++//! jumps under it unseen. Crouching lets go of it.
++use crate::odyssey::pointer;
++use crate::System;
++use zakuro_cpu::Bus;
++
++type V = [f32; 3];
++
++/// how one gets about
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub enum Way {
++    Walks,
++    /// flaps up while the button is held, and falls slowly
++    Flaps,
++    /// always straight on, steered w/ the stick, until it hits something or its time is up
++    Shoots,
++    /// anywhere in the water
++    Swims,
++}
++
++/// one kind of creature: its class in the game, what its animations are called and how it gets about
++#[derive(Debug, PartialEq)]
++pub struct Kind {
++    pub class: u32,
++    pub name: &'static str,
++    /// where a cap sits over its feet, and how high it stands: one on another's head is that far up
++    pub head: f32,
++    pub high: f32,
++    /// the fastest it goes over the ground
++    pub pace: f32,
++    pub way: Way,
++    wait: &'static str,
++    walk: &'static str,
++    run: &'static str,
++    rise: &'static str,
++    fall: &'static str,
++    land: &'static str,
++}
++
++const KINDS: [Kind; 9] = [
++    Kind { class: 0x003D_2CE8, name: "Goomba", head: 124.0, high: 100.0, pace: 15.0, way: Way::Walks, wait: "Wait", walk: "Walk", run: "Run", rise: "JumpStart", fall: "FallLoop", land: "Land" },
++    Kind { class: 0x003C_49E0, name: "Tail Goomba", head: 124.0, high: 100.0, pace: 15.0, way: Way::Walks, wait: "Walk", walk: "Walk", run: "Walk", rise: "Jump", fall: "JumpWait", land: "Land" },
++    Kind { class: 0x003C_4D50, name: "Paragoomba", head: 134.0, high: 100.0, pace: 15.0, way: Way::Flaps, wait: "Fly", walk: "Fly", run: "Fly", rise: "Fly", fall: "Fly", land: "Fly" },
++    Kind { class: 0x003D_2C4C, name: "Bullet Bill", head: 110.0, high: 0.0, pace: 24.0, way: Way::Shoots, wait: "Wait", walk: "Wait", run: "Wait", rise: "Wait", fall: "Wait", land: "Wait" },
++    Kind { class: 0x003C_4944, name: "Tail Bullet Bill", head: 110.0, high: 0.0, pace: 24.0, way: Way::Shoots, wait: "Wait", walk: "Wait", run: "Wait", rise: "Wait", fall: "Wait", land: "Wait" },
++    Kind { class: 0x003C_71C8, name: "Banzai Bill", head: 235.0, high: 0.0, pace: 22.0, way: Way::Shoots, wait: "Wait", walk: "Wait", run: "Wait", rise: "Wait", fall: "Wait", land: "Wait" },
++    Kind { class: 0x003D_4200, name: "Cheep Cheep", head: 132.0, high: 0.0, pace: 20.0, way: Way::Swims, wait: "SwimWait", walk: "SwimWait", run: "SwimWait", rise: "SwimWait", fall: "SwimWait", land: "SwimWait" },
++    Kind { class: 0x003C_C998, name: "Cheep Cheep", head: 132.0, high: 0.0, pace: 20.0, way: Way::Swims, wait: "SwimWait", walk: "SwimWait", run: "SwimWait", rise: "SwimWait", fall: "SwimWait", land: "SwimWait" },
++    Kind { class: 0x003C_FD1C, name: "Cheep Cheep", head: 132.0, high: 0.0, pace: 20.0, way: Way::Swims, wait: "SwimWait", walk: "SwimWait", run: "SwimWait", rise: "SwimWait", fall: "SwimWait", land: "SwimWait" },
++];
++
++/// for tests
++pub fn can(system: &mut System, actor: u32) -> bool {
++    kind_of(system, actor).is_some()
++}
++
++/// which one this is
++fn kind_of(system: &mut System, actor: u32) -> Option<usize> {
++    let class = system.memory.read32(actor);
++    KINDS.iter().position(|kind| kind.class == class)
++}
++
++/// the game's own: what one does next, an animation and standing still
++const DOES: u32 = 0x0028_0610;
++const PLAY: u32 = 0x0027_F244;
++const STOP: u32 = 0x0027_A000;
++/// an empty function of the game's: what a captured one does by itself
++const NOTHING: u32 = 0x0033_6F6C;
++/// where the page has that
++const IDLE: u32 = 0xD00;
++/// from the creature to what it's doing
++const NERVES: u32 = 0x2C;
++
++/// how near Cappy has to come
++const REACH: f32 = 150.0;
++/// from here on it doesn't feel him: he'd knock it over
++const COMES: f32 = 420.0;
++/// knocked over or trodden on, that's none to be
++const GONE: [u32; 3] = [0x003F_21E8, 0x003F_21E4, 0x003F_21D4];
++/// steps Mario takes to get in, and those after letting go in which it doesn't hurt him
++pub const DIVES: u32 = 9;
++const DAZED: u32 = 45;
++/// how far round one that shoots turns in a step, and the steps it flies
++const TURN: f32 = 0.075;
++const BURNS: u32 = 300;
++
++#[derive(Debug, Clone, Copy)]
++struct One {
++    actor: u32,
++    /// what it was doing
++    did: u32,
++    shown: &'static str,
++}
++
++#[derive(Debug, Clone, Default)]
++pub struct Capture {
++    kind: usize,
++    /// from the bottom up, the one w/ the cap is the last
++    all: Vec<One>,
++    pub steps: u32,
++    pub from: V,
++    landed: u32,
++    /// where one that shoots looks, how high it is, and where it was; how one that swims moves
++    front: (f32, f32),
++    pub level: f32,
++    was: V,
++    stuck: u32,
++    pub glide: V,
++    /// their sensors
++    off: Vec<(u32, u32)>,
++    /// the parts of Mario that are out of sight
++    pub hidden: Vec<u32>,
++    /// let go of: steps left until it's itself again
++    dazed: Vec<(One, u32)>,
++}
++
++impl Capture {
++    pub fn on(&self) -> bool {
++        !self.all.is_empty()
++    }
++
++    pub fn kind(&self) -> &'static Kind {
++        &KINDS[self.kind]
++    }
++
++    pub fn dives(&self) -> bool {
++        self.on() && self.steps < DIVES
++    }
++
++    /// how high over Mario's feet the cap is
++    pub fn head(&self) -> f32 {
++        self.kind().head + self.kind().high * (self.all.len().max(1) - 1) as f32
++    }
++
++    /// the creature Cappy is about to land on
++    pub fn near(&mut self, system: &mut System, cappy: V, wet: bool) -> Option<(u32, V)> {
++        let mut best: Option<(f32, u32, V)> = None;
++        for actor in crate::pipes::actors(system) {
++            if !kind_of(system, actor).is_some_and(|kind| (KINDS[kind].way == Way::Swims) == wet) || system.memory.read16(actor + 0x54) != 0 || self.dazed.iter().any(|(one, _)| one.actor == actor) {
++                continue;
++            }
++            let Some(at) = crate::pipes::place(system, actor) else { continue };
++            let far = (at[0] - cappy[0]).hypot(at[2] - cappy[2]);
++            if far > COMES || (at[1] + 45.0 - cappy[1]).abs() > 200.0 || pointer(system, actor + NERVES).is_none_or(|nerves| GONE.contains(&now(system, nerves))) {
++                continue;
++            }
++            if !self.off.iter().any(|(_, owner)| *owner == actor) {
++                crate::odyssey::pass_through(system, &mut self.off, actor);
++            }
++            let wide = kind_of(system, actor).map_or(0.0, |kind| KINDS[kind].head * 0.5 - 60.0).max(0.0);
++            if far < REACH + wide && (at[1] + 45.0 - cappy[1]).abs() < 130.0 + wide && best.is_none_or(|(nearest, ..)| far < nearest) {
++                best = Some((far, actor, at));
++            }
++        }
++        best.map(|(_, actor, at)| (actor, at))
++    }
++
++    /// Cappy is back or gone: those he didn't get feel again
++    pub fn leave(&mut self, system: &mut System) {
++        let (mut its, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.off).into_iter().partition(|(_, owner)| !self.all.iter().chain(self.dazed.iter().map(|(one, _)| one)).any(|one| one.actor == *owner));
++        self.off = others;
++        crate::odyssey::let_feel(system, &mut its);
++    }
++
++    /// Cappy is on its head
++    pub fn start(&mut self, system: &mut System, page: u32, actor: u32, mario: V) -> bool {
++        let Some(kind) = kind_of(system, actor) else { return false };
++        if page == 0 || system.memory.read32(NOTHING) != 0xE12F_FF1E || system.memory.read32(DOES) != 0xE92D_4010 {
++            return false;
++        }
++        let Some(one) = self.hold(system, page, actor) else { return false };
++        log::debug!("capture: a {}, it did {:06X}", KINDS[kind].name, one.did);
++        (self.kind, self.steps, self.from, self.landed) = (kind, 0, mario, 99);
++        let at = crate::pipes::place(system, actor).unwrap_or(mario);
++        (self.level, self.was, self.stuck, self.glide) = (at[1], at, 0, [0.0; 3]);
++        let away = (at[0] - mario[0], at[2] - mario[2]);
++        let far = away.0.hypot(away.1).max(0.01);
++        self.front = (away.0 / far, away.1 / far);
++        self.all = vec![one];
++        true
++    }
++
++    /// it does nothing by itself from now on, and nobody feels it
++    fn hold(&mut self, system: &mut System, page: u32, actor: u32) -> Option<One> {
++        let nerves = pointer(system, actor + NERVES)?;
++        let did = now(system, nerves);
++        system.memory.write32(page + IDLE, page + IDLE + 8);
++        system.memory.write32(page + IDLE + 8, NOTHING);
++        system.memory.write32(page + IDLE + 12, NOTHING);
++        call(system, DOES, &[actor, page + IDLE]);
++        call(system, STOP, &[actor]);
++        crate::odyssey::pass_through(system, &mut self.off, actor);
++        Some(One { actor, did, shown: "" })
++    }
++
++    /// another one like it under his feet joins from below
++    pub fn stack(&mut self, system: &mut System, page: u32, at: V, falls: bool) -> Option<V> {
++        if !falls || self.kind().way != Way::Walks || self.dives() || self.all.len() >= 10 {
++            return None;
++        }
++        let class = self.kind().class;
++        for actor in crate::pipes::actors(system) {
++            if system.memory.read32(actor) != class || system.memory.read16(actor + 0x54) != 0 || self.all.iter().any(|one| one.actor == actor) {
++                continue;
++            }
++            let Some(to) = crate::pipes::place(system, actor) else { continue };
++            if (to[0] - at[0]).hypot(to[2] - at[2]) < 75.0 && (30.0..140.0).contains(&(at[1] - to[1])) {
++                let one = self.hold(system, page, actor)?;
++                self.all.insert(0, one);
++                log::debug!("capture: {} on top of each other", self.all.len());
++                return Some(to);
++            }
++        }
++        None
++    }
++
++    /// turns a little at a time
++    pub fn steer(&mut self, to: Option<(f32, f32)>) -> (f32, f32) {
++        if let Some(to) = to {
++            let now = self.front.0.atan2(self.front.1);
++            let by = (to.0.atan2(to.1) - now + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
++            let now = now + by.clamp(-TURN, TURN);
++            self.front = (now.sin(), now.cos());
++        }
++        self.front
++    }
++
++    /// up against something, or its time is over
++    pub fn boom(&mut self, _: &mut System, at: V) -> bool {
++        if !self.on() || self.dives() || self.kind().way != Way::Shoots {
++            return false;
++        }
++        let far = (at[0] - self.was[0]).hypot(at[2] - self.was[2]);
++        self.was = at;
++        self.stuck = if self.steps > DIVES + 4 && far < self.kind().pace * 0.4 { self.stuck + 1 } else { 0 };
++        self.stuck > 2 || self.steps > BURNS
++    }
++
++    pub fn explode(&mut self, system: &mut System, page: u32) {
++        for one in std::mem::take(&mut self.all) {
++            crate::odyssey::emit(system, page, one.actor, "Explosion");
++            crate::odyssey::put_away(system, one.actor);
++        }
++    }
++
++    /// they're gone w/o a bang
++    pub fn vanish(&mut self, system: &mut System) {
++        for one in std::mem::take(&mut self.all) {
++            crate::odyssey::put_away(system, one.actor);
++        }
++    }
++
++    /// its own kind takes him for one of them
++    pub fn friends(&mut self, system: &mut System, at: V) {
++        let class = self.kind().class;
++        for actor in crate::pipes::actors(system) {
++            if system.memory.read32(actor) != class || system.memory.read16(actor + 0x54) != 0 || self.off.iter().any(|(_, owner)| *owner == actor) {
++                continue;
++            }
++            if crate::pipes::place(system, actor).is_some_and(|to| (to[0] - at[0]).hypot(to[2] - at[2]) < COMES) {
++                crate::odyssey::pass_through(system, &mut self.off, actor);
++            }
++        }
++    }
++
++    /// they are where he is, and look like what he does
++    pub fn step(&mut self, system: &mut System, page: u32, at: V, front: (f32, f32), speed: V, grounded: bool) {
++        self.steps += 1;
++        self.landed = if grounded { self.landed.saturating_add(1) } else { 0 };
++        let fast = speed[0].hypot(speed[2]);
++        let kind = self.kind();
++        let name = match () {
++            _ if self.steps < DIVES + 8 => kind.rise,
++            _ if !grounded && speed[1] > 4.0 => kind.rise,
++            _ if !grounded => kind.fall,
++            _ if self.landed < 6 && fast < 6.0 => kind.land,
++            _ if fast < 1.0 => kind.wait,
++            _ if fast < 9.0 => kind.walk,
++            _ => kind.run,
++        };
++        let turned = front.0.atan2(front.1);
++        for (i, one) in self.all.iter_mut().enumerate() {
++            let Some(pose) = pointer(system, one.actor + 0x14) else { continue };
++            // the game puts it there in its next step, w/ Mario already on
++            let to = [at[0] + speed[0], at[1] + if grounded { 0.0 } else { speed[1] } + kind.high * i as f32, at[2] + speed[2]];
++            for (k, v) in to.into_iter().enumerate() {
++                system.memory.write32(pose + 4 + 4 * k as u32, v.to_bits());
++            }
++            face(system, pose, turned);
++            call(system, STOP, &[one.actor]);
++            if one.shown != name {
++                one.shown = name;
++                play(system, page, one.actor, name);
++            }
++        }
++    }
++
++    /// where the one w/ the cap is
++    pub fn goal(&self, system: &mut System) -> Option<V> {
++        self.all.last().and_then(|one| crate::pipes::place(system, one.actor))
++    }
++
++    /// is what he's in still there?
++    pub fn holds(&self, system: &mut System) -> bool {
++        self.all.iter().all(|one| system.memory.mapping_at(one.actor).is_some() && system.memory.read32(one.actor) == self.kind().class && system.memory.read8(one.actor + 0x54) == 0)
++    }
++
++    /// he's out again, they come to themselves in a moment
++    pub fn end(&mut self, system: &mut System) {
++        log::debug!("capture: over after {} steps", self.steps);
++        crate::cappy::show_again(system, &mut self.hidden);
++        for one in &mut self.all {
++            if system.memory.mapping_at(one.actor).is_some() {
++                call(system, STOP, &[one.actor]);
++            }
++        }
++        self.dazed.extend(self.all.drain(..).map(|one| (one, DAZED)));
++    }
++
++    /// at once, before a save state
++    pub fn over(&mut self, system: &mut System) {
++        if self.on() {
++            self.end(system);
++        }
++        self.dazed.iter_mut().for_each(|(_, left)| *left = 1);
++        self.wake(system);
++    }
++
++    /// once a step, for those he let go of
++    pub fn wake(&mut self, system: &mut System) {
++        if self.dazed.is_empty() {
++            return;
++        }
++        for (_, left) in &mut self.dazed {
++            *left -= 1;
++        }
++        let awake: Vec<One> = self.dazed.iter().filter(|(_, left)| *left == 0).map(|(one, _)| *one).collect();
++        self.dazed.retain(|(_, left)| *left > 0);
++        for one in awake {
++            if system.memory.mapping_at(one.actor).is_none() || !KINDS.iter().any(|kind| kind.class == system.memory.read32(one.actor)) {
++                continue;
++            }
++            call(system, DOES, &[one.actor, one.did]);
++            let (mut its, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.off).into_iter().partition(|(_, owner)| *owner == one.actor);
++            self.off = others;
++            crate::odyssey::let_feel(system, &mut its);
++        }
++    }
++}
++
++/// which way it looks: the game keeps that as a direction, as angles or as a turn
++fn face(system: &mut System, pose: u32, turned: f32) {
++    let (sin, cos) = (turned / 2.0).sin_cos();
++    let words: &[f32] = match system.memory.read32(pose) {
++        0x003D_6DFC => &[turned.sin(), 0.0, turned.cos()],
++        0x003D_6E94 => &[0.0, turned.to_degrees(), 0.0],
++        0x003D_6E48 => &[0.0, sin, 0.0, cos],
++        other => {
++            log::debug!("capture: another kind of pose, {other:06X}");
++            return;
++        }
++    };
++    for (k, v) in words.iter().enumerate() {
++        system.memory.write32(pose + 0x10 + 4 * k as u32, v.to_bits());
++    }
++}
++
++/// Cappy on a head: he faces where it does, and doesn't turn
++pub fn sits(system: &mut System, page: u32, cappy: u32, turned: f32) {
++    if let Some(pose) = pointer(system, cappy + 0x14) {
++        face(system, pose, turned);
++    }
++    play(system, page, cappy, "Normal");
++}
++
++/// what it does, or goes on to do
++fn now(system: &mut System, nerves: u32) -> u32 {
++    match system.memory.read32(nerves + 8) {
++        0 => system.memory.read32(nerves + 4),
++        next => next,
++    }
++}
++
++fn call(system: &mut System, function: u32, with: &[u32]) {
++    if system.memory.read32(function) & 0xFFFF_0000 != 0xE92D_0000 {
++        return;
++    }
++    if let Err(error) = system.call_guest(function, with, 200_000) {
++        log::warn!("capture: {error}");
++    }
++}
++
++fn play(system: &mut System, page: u32, actor: u32, name: &str) {
++    let at = page + IDLE + 0x20;
++    let text: Vec<u8> = name.bytes().chain([0]).collect();
++    system.memory.write_bytes(at, &text);
++    call(system, PLAY, &[actor, at]);
 +}
 diff --git a/crates/zakuro-core/src/cheats.rs b/crates/zakuro-core/src/cheats.rs
 index 1916d1a..e4e0c31 100644
@@ -1964,6 +2392,126 @@ index 0000000..0117716
 +        }
 +    }
 +    (found.len() > 50).then_some(found)
++}
+diff --git a/crates/zakuro-core/src/ghost.rs b/crates/zakuro-core/src/ghost.rs
+new file mode 100644
+index 0000000..f83fbd6
+--- /dev/null
++++ b/crates/zakuro-core/src/ghost.rs
+@@ -0,0 +1,114 @@
++//! The fastest run through each of Super Mario 3D Land's levels goes along as a ghost: where Mario was, a few times a second,
++//! kept in a file for each level next to the saves. It goes by the speedrun clock, so a pause stops both.
++use std::path::PathBuf;
++
++use crate::System;
++
++type V = [f32; 3];
++
++/// pictures between two places
++const EVERY: u32 = 4;
++/// 25 minutes: longer ones aren't runs
++const MOST: usize = 22_500;
++/// a jump further than this is a pipe or a door, the ghost doesn't fly there
++const FAR: f32 = 700.0;
++
++#[derive(Debug, Clone, Default)]
++pub struct Ghost {
++    pub enabled: bool,
++    level: Option<String>,
++    /// this run and the best one
++    run: Vec<V>,
++    best: Vec<V>,
++    now: Option<V>,
++    kept: bool,
++}
++
++impl Ghost {
++    fn file(system: &System, level: &str) -> Option<PathBuf> {
++        let plain = !level.is_empty() && level.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
++        plain.then(|| Some(system.config.data_dir.as_ref()?.join("odyssey-ghosts").join(format!("{level}.bin"))))?
++    }
++
++    /// where it is
++    pub fn at(&self) -> Option<V> {
++        self.now.filter(|_| self.enabled)
++    }
++
++    /// after a saved state: neither a run to keep nor one to race
++    pub(crate) fn loaded(&mut self) {
++        *self = Ghost { enabled: self.enabled, kept: true, ..Default::default() };
++    }
++
++    /// once a picture, after the clock: the level, how long he's under way, and whether he has made it, fastest or not
++    pub(crate) fn frame(&mut self, system: &mut System, clock: Option<(&str, u32, Option<bool>)>) {
++        self.now = None;
++        let Some((level, time, done)) = clock.filter(|_| self.enabled) else {
++            (self.level, self.kept) = (None, false);
++            return;
++        };
++        if self.level.as_deref() != Some(level) {
++            self.best = Self::file(system, level).and_then(|file| std::fs::read(file).ok()).map(|bytes| read(&bytes)).unwrap_or_default();
++            log::debug!("ghost: {level}, {} places known", self.best.len());
++            (self.level, self.run) = (Some(level.to_owned()), Vec::new());
++        }
++        if self.kept {
++            return;
++        }
++        if let Some(new) = done {
++            self.kept = true;
++            // the last run's clock may be from before there were ghosts
++            if (new || self.best.is_empty()) && self.run.len() > 10 && self.run.len() < MOST {
++                if let Some(file) = Self::file(system, level) {
++                    let bytes: Vec<u8> = self.run.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
++                    let kept = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, bytes));
++                    match kept {
++                        Ok(()) => log::info!("ghost: {level}, {} places kept", self.run.len()),
++                        Err(error) => log::warn!("ghost: this run can't be saved, {error}"),
++                    }
++                }
++            }
++            return;
++        }
++        self.now = between(&self.best, time);
++        if time as usize / EVERY as usize >= self.run.len() && self.run.len() < MOST {
++            if let Some((block, ..)) = crate::odyssey::player(system) {
++                use zakuro_cpu::Bus;
++                self.run.push([0, 4, 8].map(|i| f32::from_bits(system.memory.read32(block + i))));
++            }
++        }
++    }
++}
++
++fn read(bytes: &[u8]) -> Vec<V> {
++    let places: Vec<V> = bytes.chunks_exact(12).map(|one| std::array::from_fn(|i| f32::from_le_bytes(std::array::from_fn(|k| one[4 * i + k])))).collect();
++    if places.len() < MOST && places.iter().flatten().all(|v| v.is_finite()) { places } else { Vec::new() }
++}
++
++/// where it was that long after the start
++fn between(places: &[V], time: u32) -> Option<V> {
++    let which = (time / EVERY) as usize;
++    let from = *places.get(which)?;
++    let to = places.get(which + 1).copied().unwrap_or(from);
++    if (0..3).any(|i| (to[i] - from[i]).abs() > FAR) {
++        return Some(from);
++    }
++    let part = (time % EVERY) as f32 / EVERY as f32;
++    Some([0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * part))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn it_goes_where_the_run_went_but_not_through_walls() {
++        let run = [[0.0, 0.0, 0.0], [40.0, 0.0, 0.0], [5000.0, 0.0, 0.0]];
++        assert_eq!(between(&run, 0), Some([0.0; 3]));
++        assert_eq!(between(&run, 2), Some([20.0, 0.0, 0.0]));
++        assert_eq!(between(&run, 7), Some([40.0, 0.0, 0.0]));
++        assert_eq!(between(&run, 12), None);
++        let bytes: Vec<u8> = run.iter().flatten().flat_map(|v: &f32| v.to_le_bytes()).collect();
++        assert_eq!(read(&bytes), run);
++    }
 +}
 diff --git a/crates/zakuro-core/src/hearts.rs b/crates/zakuro-core/src/hearts.rs
 new file mode 100644
@@ -2918,14 +3466,15 @@ index 0000000..15b1f43
 +    }
 +}
 diff --git a/crates/zakuro-core/src/lib.rs b/crates/zakuro-core/src/lib.rs
-index 5f4504b..401a9ed 100644
+index 5f4504b..b197cd9 100644
 --- a/crates/zakuro-core/src/lib.rs
 +++ b/crates/zakuro-core/src/lib.rs
-@@ -13,11 +13,39 @@ pub mod loader;
+@@ -13,11 +13,41 @@ pub mod loader;
  pub mod memory;
  pub mod microphone;
  pub mod mods;
 +pub mod cappy;
++mod capture;
 +pub mod freecam;
 +pub mod hearts;
 +pub mod medals;
@@ -2933,6 +3482,7 @@ index 5f4504b..401a9ed 100644
 +pub mod gates;
 +pub mod rescue;
 +pub mod timer;
++pub mod ghost;
 +pub mod snapshot;
 +pub mod shown;
 +pub mod moons;
@@ -2961,7 +3511,7 @@ index 5f4504b..401a9ed 100644
  
  use std::collections::{BTreeMap, BTreeSet};
  
-@@ -54,6 +82,10 @@ pub struct Config {
+@@ -54,6 +84,10 @@ pub struct Config {
      pub hardware_renderer: bool,
      /// swap the title's textures for the texture pack in its mods folder, needs the host GPU
      pub texture_packs: bool,
@@ -2972,7 +3522,7 @@ index 5f4504b..401a9ed 100644
      /// the title's update CIA, whose code and data it runs
      pub update: Option<std::path::PathBuf>,
      /// the title's DLC CIAs
-@@ -95,6 +127,8 @@ impl Default for Config {
+@@ -95,6 +129,8 @@ impl Default for Config {
              data_dir: None,
              hardware_renderer: false,
              texture_packs: true,
@@ -2981,7 +3531,7 @@ index 5f4504b..401a9ed 100644
              update: None,
              dlc: Vec::new(),
              enhancements: std::collections::BTreeMap::new(),
-@@ -152,6 +186,27 @@ pub struct System {
+@@ -152,6 +188,34 @@ pub struct System {
      pub dlc: Vec<zakuro_fs::Dlc>,
      /// the title's cheats, from its file in the data folder
      pub cheats: Vec<cheats::Cheat>,
@@ -3001,6 +3551,13 @@ index 5f4504b..401a9ed 100644
 +    bubble: Option<shown::Bubble>,
 +    /// 3D Land's levels at night
 +    pub night: bool,
++    /// and the other way round, left for right
++    pub mirror: bool,
++    /// Mario's own count of steps there, and pictures since it went on: more than a few and it's a pause
++    mirror_still: (u32, u32),
++    pub ghost: ghost::Ghost,
++    /// the ghost of the best run, where it is in the picture
++    spook: Option<shown::Bubble>,
 +    pub medals: medals::Medals,
 +    /// the pages of teleports, leftovers and the way out when stuck
 +    pub backstage: backstage::Backstage,
@@ -3009,7 +3566,7 @@ index 5f4504b..401a9ed 100644
      pub config: Config,
  
      pub exited: bool,
-@@ -257,6 +312,20 @@ impl System {
+@@ -257,6 +321,24 @@ impl System {
              title: None,
              dlc: Vec::new(),
              cheats: Vec::new(),
@@ -3024,13 +3581,17 @@ index 5f4504b..401a9ed 100644
 +            snapshot: Default::default(),
 +            bubble: None,
 +            night: false,
++            mirror: false,
++            mirror_still: (0, 99),
++            ghost: Default::default(),
++            spook: None,
 +            medals: Default::default(),
 +            backstage: Default::default(),
 +            rumble: Default::default(),
              config,
              exited: false,
              broke: false,
-@@ -325,10 +394,33 @@ impl System {
+@@ -325,10 +407,46 @@ impl System {
      /// runs one frame of emulation
      pub fn run_frame(&mut self) -> FrameOutcome {
          // HID samples its inputs on its own, pressed or not
@@ -3050,8 +3611,21 @@ index 5f4504b..401a9ed 100644
 +        self.minimap = minimap;
 +        let mut timer = std::mem::take(&mut self.timer);
 +        timer.frame(self);
++        let mut ghost = std::mem::take(&mut self.ghost);
++        ghost.frame(self, timer.run());
++        self.ghost = ghost;
 +        self.timer = timer;
-+        zakuro_gpu::night::set(self.night && odyssey::fits(self) && odyssey::player(self).is_some());
++        let level = (self.night || self.mirror) && odyssey::fits(self) && odyssey::player(self).is_some();
++        zakuro_gpu::night::set(self.night && level);
++        zakuro_gpu::mirror::set(self.mirror && level);
++        if self.mirror {
++            let count = odyssey::doing(self).map(|(_, count)| count);
++            self.mirror_still = match count.filter(|_| level) {
++                Some(count) if count != self.mirror_still.0 => (count, 0),
++                Some(count) => (count, self.mirror_still.1.saturating_add(1)),
++                None => (0, 99),
++            };
++        }
 +        if self.config.moons {
 +            let mut moons = std::mem::take(&mut self.moons);
 +            moons.frame(self);
@@ -3064,11 +3638,12 @@ index 5f4504b..401a9ed 100644
          // run up to the boundary step() would end the frame at and end it here once,
          // not again when the next frame's first step sees it passed
          let deadline = self.next_frame_boundary;
-@@ -340,10 +432,62 @@ impl System {
+@@ -340,10 +458,63 @@ impl System {
              }
          }
          self.next_frame_boundary = self.cpu.cycles + CYCLES_PER_FRAME;
 +        self.bubble = shown::Bubble::now(self);
++        self.spook = shown::Bubble::ghost(self);
          self.end_frame();
          FrameOutcome::Completed
      }
@@ -3127,7 +3702,7 @@ index 5f4504b..401a9ed 100644
      /// moves the machine one instr forward, doing any due scheduling first
      pub fn step(&mut self, deadline: Option<u64>) -> StepOutcome {
          if self.exited {
-@@ -1030,7 +1174,9 @@ impl System {
+@@ -1030,7 +1201,9 @@ impl System {
  
      /// stereo samples played since the last call, at AUDIO_SAMPLE_RATE
      pub fn take_audio(&mut self) -> Vec<[i16; 2]> {
@@ -3138,6 +3713,22 @@ index 5f4504b..401a9ed 100644
      }
  
      /// what the software keyboard asks for while a title waits on it
+@@ -1044,7 +1217,14 @@ impl System {
+     }
+ 
+     /// what the buttons, circle pad and touch screen are doing, HID reports it from the next frame on
+-    pub fn set_input(&mut self, input: InputState) {
++    pub fn set_input(&mut self, mut input: InputState) {
++        // the way he sees it: in a level turned round right is left
++        if self.mirror && zakuro_gpu::mirror::on() && (self.mirror_still.1 < 4 || self.snapshot.busy()) {
++            use services::hid::PadState;
++            let swap = |buttons: PadState, a: PadState, b: PadState| (buttons - (a | b)) | if buttons.contains(a) { b } else { PadState::empty() } | if buttons.contains(b) { a } else { PadState::empty() };
++            input.buttons = swap(swap(input.buttons, PadState::LEFT, PadState::RIGHT), PadState::C_STICK_LEFT, PadState::C_STICK_RIGHT);
++            (input.circle_x, input.c_stick_x) = (-input.circle_x, -input.c_stick_x);
++        }
+         self.services.hid.input = input;
+     }
+ 
 diff --git a/crates/zakuro-core/src/loader.rs b/crates/zakuro-core/src/loader.rs
 index b06a27c..3efc700 100644
 --- a/crates/zakuro-core/src/loader.rs
@@ -4162,10 +4753,10 @@ index 0000000..8d80c03
 +];
 diff --git a/crates/zakuro-core/src/odyssey.rs b/crates/zakuro-core/src/odyssey.rs
 new file mode 100644
-index 0000000..4932c81
+index 0000000..7feb463
 --- /dev/null
 +++ b/crates/zakuro-core/src/odyssey.rs
-@@ -0,0 +1,3299 @@
+@@ -0,0 +1,3541 @@
 +//! Odyssey-style movement for Super Mario 3D Land (European build), an option that is off by default.
 +//! The game keeps Mario's position, direction and speed in one block, stepped 30 times a second. After a frame in which it
 +//! stepped, this changes the speed it left there. Nothing in the game's code changes, so turning it off is immediate.
@@ -4191,6 +4782,8 @@ index 0000000..4932c81
 +/// Odyssey's slowest and fastest run, what it gains a step on the way up (22 over 20 steps) and loses on the way down
 +const RUN_MIN: f32 = 6.0;
 +const RUN_MAX: f32 = 28.0;
++/// w/ super speed
++const RUN_FAST: f32 = 50.0;
 +const RUN_GAIN: f32 = 1.0;
 +const RUN_BRAKE: f32 = 5.6;
 +/// faster than running, after a dive or a roll, wears off this slowly while the stick's held
@@ -4517,11 +5110,15 @@ index 0000000..4932c81
 +    pub daredevil: bool,
 +    /// he falls like on the moon
 +    pub floaty: bool,
++    /// Cappy takes over creatures
++    pub captures: bool,
++    /// he runs much faster than he should
++    pub fast: bool,
 +}
 +
 +impl Default for Extras {
 +    fn default() -> Self {
-+        Extras { cappy: true, pipes: false, sounds: false, suits: false, collects: true, hearts: false, moons: false, buried: true, rescue: false, daredevil: false, floaty: false }
++        Extras { cappy: true, pipes: false, sounds: false, suits: false, collects: true, hearts: false, moons: false, buried: true, rescue: false, daredevil: false, floaty: false, captures: false, fast: false }
 +    }
 +}
 +
@@ -4613,6 +5210,9 @@ index 0000000..4932c81
 +    hurt: Option<Hurt>,
 +    won: Option<Won>,
 +    rescue: crate::rescue::Rescue,
++    capture: crate::capture::Capture,
++    /// he jumps out of a creature in this step
++    pops: bool,
 +    /// he stands over something buried
 +    pub(crate) digs: bool,
 +    /// who did it feels nothing meanwhile: his sensors, each with its owner
@@ -4746,7 +5346,9 @@ index 0000000..4932c81
 +        let jumps = if self.enabled && self.idle < 4 && (self.hush || cancels) { PadState::A | PadState::B } else { PadState::empty() };
 +        let throws = if self.enabled && self.late > 0 { PadState::Y | PadState::X } else if self.enabled && self.suited && self.cap.is_none() && self.idle < 4 { PadState::X } else { PadState::empty() };
 +        let crouch = if self.enabled && self.veil && self.idle < 4 { CROUCH } else { PadState::empty() };
-+        aims | jumps | throws | crouch | if self.hangs() { crate::ledge::HIDDEN } else { PadState::empty() }
++        // a creature walks and jumps, no more
++        let captured = if self.enabled && self.capture.on() && self.idle < 4 { PadState::Y | PadState::X | CROUCH | if self.capture.dives() { PadState::A | PadState::B } else { PadState::empty() } } else { PadState::empty() };
++        captured | aims | jumps | throws | crouch | if self.hangs() { crate::ledge::HIDDEN } else { PadState::empty() }
 +    }
 +
 +    /// he comes down on the ground w/ all his weight right now
@@ -5211,6 +5813,8 @@ index 0000000..4932c81
 +pub(crate) fn whole(system: &mut System) {
 +    let mut passed = std::mem::take(&mut system.odyssey.passed);
 +    let_feel(system, &mut passed);
++    let mut capture = std::mem::take(&mut system.odyssey.capture);
++    capture.over(system);
 +    settle(system);
 +}
 +
@@ -5597,6 +6201,19 @@ index 0000000..4932c81
 +            give_back(system, &mut state);
 +        }
 +    }
++    // the level is over for him, and so is that
++    if state.capture.on() && ["Goal", "Die", "Dead", "Demo", "Dokan"].iter().any(|own| called(system, name).starts_with(own)) {
++        let mut capture = std::mem::take(&mut state.capture);
++        page(system, &mut state);
++        puff(system, &state, "Appear");
++        capture.vanish(system);
++        capture.end(system);
++        state.capture = capture;
++        // Cappy flies again, so he can come home
++        if let Some(keeper) = boomerang(system).and_then(|at| pointer(system, at - THROWN_AT + 0x2C)) {
++            system.memory.write32(keeper + 8, FLY);
++        }
++    }
 +    // at the flagpole everything is the game's: no spin, no dive, no sound goes on, and Cappy is back
 +    if called(system, name).starts_with("Goal") {
 +        if state.cap.is_some() || !state.shown.is_empty() || !state.lent.is_empty() {
@@ -5616,6 +6233,10 @@ index 0000000..4932c81
 +        state.name = called(system, name);
 +        state.run = 0.0;
 +        state.last = now;
++        system.odyssey = state;
++        return;
++    }
++    if stepped && ride(system, &mut state, block, ground, name, &mut now) {
 +        system.odyssey = state;
 +        return;
 +    }
@@ -5712,13 +6333,15 @@ index 0000000..4932c81
 +        state.air = None;
 +        state.since_crouch = 99;
 +    }
-+    if stepped && cap(system, &mut state, block, f32::from_bits(now[4]), held) && !state.name.starts_with("Swim") {
-+        let ground_ = state.grounded;
++    let off = stepped && cap(system, &mut state, block, f32::from_bits(now[4]), held);
++    let pops = std::mem::take(&mut state.pops);
++    if (off || pops) && !state.name.starts_with("Swim") {
++        let ground_ = state.grounded || pops;
 +        log::debug!("odyssey: off the cap{}", if ground_ { " on the ground" } else { "" });
 +        let leap = if ground_ { CAP_JUMP_GROUND } else { CAP_JUMP };
 +        state.leap = Some((leap, leap.rise, f32::from_bits(now[3]).hypot(f32::from_bits(now[5]))));
 +        state.leapt = 0;
-+        state.bounced = !ground_;
++        state.bounced = !ground_ && !pops;
 +        state.thrown = false;
 +        state.dive = false;
 +        state.drill = false;
@@ -6081,7 +6704,7 @@ index 0000000..4932c81
 +                vy = next + took + state.owed * 0.3;
 +                let stick = system.services.hid.input;
 +                let push = stick.circle_x.hypot(stick.circle_y).min(1.0);
-+                let over = if state.dive { leap.speed } else if push > 0.5 { (over + 1.0).min(leap.top) } else { (over - 2.0).max(0.0) }.max(if started { leap.speed } else { 0.0 });
++                let over = if state.dive { leap.speed } else if push > 0.5 { if state.extras.fast { (over + 2.0).min(leap.top.max(RUN_FAST)) } else { (over + 1.0).min(leap.top) } } else { (over - 2.0).max(0.0) }.max(if started { leap.speed } else { 0.0 });
 +                state.leap = Some((leap, next, over));
 +                let (mut vx, mut vz) = (vx, vz);
 +                if state.dive && state.air.is_none() {
@@ -6247,7 +6870,8 @@ index 0000000..4932c81
 +            } else if state.turned < 8 && push > 0.5 {
 +                state.run = state.run.max(TURN_RUN - TURN_GAIN);
 +            }
-+            let goal = if push < 0.15 { 0.0 } else if state.spin > 0 || state.swing > 0 { push * SPIN_SPEED } else { RUN_MIN + push * (RUN_MAX - RUN_MIN) };
++            let most = if state.extras.fast { RUN_FAST } else { RUN_MAX };
++            let goal = if push < 0.15 { 0.0 } else if state.spin > 0 || state.swing > 0 { push * SPIN_SPEED } else { RUN_MIN + push * (most - RUN_MIN) };
 +            state.unroll &= state.run > goal;
 +            state.run = if state.unroll {
 +                // out of a roll Odyssey takes off a twentieth each of its frames
@@ -6255,7 +6879,7 @@ index 0000000..4932c81
 +            } else if (state.spin > 0 || state.swing > 0) && state.run > goal {
 +                // spinning and throwing slow him down softly
 +                (state.run * 0.9).max(goal)
-+            } else if state.run < goal { (state.run + if state.turned < TURN_STEPS { TURN_GAIN } else { RUN_GAIN + state.run * 0.035 }).min(goal) } else if goal > 20.0 && state.run > goal { (state.run - RUN_EASE).max(goal) } else { (state.run - RUN_BRAKE).max(goal) };
++            } else if state.run < goal { (state.run + if state.turned < TURN_STEPS { TURN_GAIN } else { (RUN_GAIN + state.run * 0.035) * if state.extras.fast { 2.5 } else { 1.0 } }).min(goal) } else if goal > 20.0 && state.run > goal { (state.run - RUN_EASE).max(goal) } else { (state.run - RUN_BRAKE).max(goal) };
 +            // letting go at a run he leans back to stop
 +            if state.real.is_some() && !state.skid {
 +                if push < 0.15 && state.run > 14.0 && state.shown.is_empty() && state.swing == 0 && state.spin == 0 && state.name == "Move" {
@@ -6393,6 +7017,215 @@ index 0000000..4932c81
 +    true
 +}
 +
++/// Mario in a creature. True while he's nothing but that
++fn ride(system: &mut System, state: &mut Odyssey, block: u32, ground: u32, name: u32, now: &mut [u32; 6]) -> bool {
++    use crate::capture::Way;
++    let mut capture = std::mem::take(&mut state.capture);
++    capture.wake(system);
++    let move_ = called(system, name);
++    let read = now.map(f32::from_bits);
++    let at = [read[0], read[1], read[2]];
++    let stands = system.memory.read8(ground) == 1;
++    let free = ["Wait", "Move", "Run", "Walk", "Jump", "Fall", "Land", "Dash", "Brake", "Turn", "Squat", "Trample", "Boomerang", "Throw", "Hip"].iter().any(|own| move_.starts_with(own));
++    // one that swims is no use on land, all others none in the water
++    let wet = move_.starts_with("Swim");
++    let free = if capture.on() && !capture.dives() { if capture.kind().way == Way::Swims { wet } else { free } } else { free || wet };
++    // creatures don't hold on to walls
++    let wall = capture.on() && !capture.dives() && move_.starts_with("Wall");
++    let calm = (free || wall) && state.hurt.is_none() && state.won.is_none() && !state.rescue.flies() && !state.pipes.crouch();
++    if !capture.on() {
++        let cappy = state.cap.as_ref().filter(|cap| cap.flew && cap.flying > 2 && !cap.quick).map(|cap| cap.last);
++        if cappy.is_none() || !calm {
++            capture.leave(system);
++        }
++        if let (true, true, true, Some(cappy)) = (state.extras.captures, state.real.is_some(), calm, cappy) {
++            if let Some((actor, _)) = capture.near(system, cappy, wet) {
++                page(system, state);
++                if capture.start(system, state.page, actor, at) {
++                    give_back(system, state);
++                    show(system, state, "");
++                    (state.leap, state.air, state.roll) = (None, None, None);
++                    (state.dive, state.drill, state.skid, state.unroll, state.veil) = (false, false, false, false, false);
++                    (state.spin, state.swing, state.flip) = (0, 0, 0);
++                    if !wet {
++                        go(system, ground, FALL);
++                    }
++                }
++            }
++        }
++        if !capture.on() {
++            state.capture = capture;
++            return false;
++        }
++    }
++    let own_cap = state.cap.is_some();
++    let lets_go = !capture.dives() && state.since_crouch <= 1 && state.crouching;
++    let boom = capture.boom(system, at) || wall && capture.kind().way == Way::Shoots;
++    if wall {
++        go(system, ground, FALL);
++    }
++    // a pit takes the creature, not him: he's himself again b4, for the bubble or the game to go on as ever
++    page(system, state);
++    let pit = !stands && read[4] < -8.0 && !capture.dives() && crate::rescue::Rescue::deadly(system, state.page, at);
++    if stands && !capture.dives() && state.extras.rescue && !state.extras.daredevil {
++        let collider = system.memory.read32(ground - GROUND + 8);
++        state.rescue.know(system, collider);
++        state.rescue.stands(at, true);
++    }
++    if pit || !calm || !own_cap || lets_go || boom || !capture.holds(system) || !state.extras.captures {
++        if boom {
++            capture.explode(system, state.page);
++        }
++        log::debug!("odyssey: out of it, {move_}, calm {calm}, cap {own_cap}, pit {pit}, boom {boom}");
++        capture.end(system);
++        state.capture = capture;
++        if let Some(cap) = state.cap.as_mut() {
++            (cap.round, cap.path, cap.after, cap.held, cap.home, cap.turned, cap.quick) = (false, None, None, HOLD_STEPS, true, true, true);
++            if let Some(keeper) = boomerang(system).and_then(|at| pointer(system, at - THROWN_AT + 0x2C)) {
++                system.memory.write32(keeper + 8, FLY);
++            }
++        }
++        state.since_crouch = 99;
++        if (lets_go || boom) && calm && !pit {
++            state.pops = true;
++        }
++        return false;
++    }
++    let kind = capture.kind();
++    let goal = capture.goal(system);
++    let (mut speed, mut place) = ([read[3], read[4], read[5]], at);
++    if capture.dives() {
++        // Mario goes in head first
++        let part = (capture.steps + 1) as f32 / crate::capture::DIVES as f32;
++        if let Some(goal) = goal {
++            place = [0, 1, 2].map(|i| capture.from[i] + (goal[i] - capture.from[i]) * part);
++            place[1] += (part * std::f32::consts::PI).sin() * 70.0 + 2.0;
++        }
++        speed = [0.0; 3];
++        show(system, state, "Dive");
++    } else {
++        if !state.shown.is_empty() {
++            show(system, state, "");
++        }
++        hide(system, &mut capture);
++        if capture.steps == crate::capture::DIVES {
++            puff(system, state, "Appear");
++        }
++        let buttons = system.services.hid.input.buttons;
++        let faster = buttons.intersects(PadState::Y | PadState::X);
++        let pace = if faster { kind.pace * 1.6 } else { kind.pace };
++        let fast = speed[0].hypot(speed[2]);
++        let to = stick(system).unwrap_or_default();
++        let pushed = to.0.hypot(to.1).min(1.0);
++        match kind.way {
++            Way::Walks | Way::Flaps => {
++                if fast > pace {
++                    (speed[0], speed[2]) = (speed[0] / fast * pace, speed[2] / fast * pace);
++                }
++                if kind.way == Way::Flaps {
++                    speed[1] = if state.jumping && state.pushed_for < 90 { (speed[1] + 7.0).min(15.0) } else { speed[1].max(-9.0) };
++                }
++            }
++            Way::Shoots => {
++                let front = capture.steer((pushed > 0.3).then_some(to));
++                (speed[0], speed[1], speed[2]) = (front.0 * pace, 0.0, front.1 * pace);
++                place[1] = capture.level;
++            }
++            Way::Swims => {
++                let up = if state.jumping { 14.0 } else if faster { -14.0 } else { 0.0 };
++                let want = [to.0 * kind.pace, up, to.1 * kind.pace];
++                let glide = capture.glide;
++                capture.glide = [0, 1, 2].map(|i| glide[i] + (want[i] - glide[i]) * 0.16);
++                speed = capture.glide;
++            }
++        }
++        page(system, state);
++        if let Some(under) = capture.stack(system, state.page, at, speed[1] < 0.0) {
++            place = under;
++            speed[1] = 0.0;
++        }
++    }
++    for (i, v) in place.into_iter().chain(speed).enumerate() {
++        now[i] = v.to_bits();
++        system.memory.write32(block + [0, 4, 8, 0x24, 0x28, 0x2C][i], now[i]);
++    }
++    let mut front = [0xC, 0x14].map(|o| f32::from_bits(system.memory.read32(block + o)));
++    let (way, fast) = (kind.way, speed[0].hypot(speed[2]));
++    if !capture.dives() && (way == Way::Shoots || way == Way::Swims && fast > 3.0) {
++        front = [speed[0] / fast, speed[2] / fast];
++        for (o, v) in [0xC, 0x14].into_iter().zip(front) {
++            system.memory.write32(block + o, v.to_bits());
++        }
++    }
++    page(system, state);
++    capture.friends(system, place);
++    if !capture.dives() {
++        capture.step(system, state.page, place, (front[0], front[1]), speed, stands);
++    } else {
++        capture.steps += 1;
++    }
++    // Cappy sits on its head
++    if let (Some(cap), Some(thrown)) = (state.cap.as_mut(), boomerang(system)) {
++        let under = if capture.dives() { goal.unwrap_or(place) } else { [place[0] + speed[0], place[1] + if stands { 0.0 } else { speed[1] }, place[2] + speed[2]] };
++        let to = [under[0], under[1] + capture.head(), under[2]];
++        (cap.steps, cap.flying, cap.held, cap.round, cap.path, cap.after, cap.last) = (50, cap.flying.max(LENT + 1), 0, false, None, None, to);
++        put(system, thrown, to);
++        put(system, thrown + SPEED, [0.0; 3]);
++        if let Some(body) = pointer(system, thrown - THROWN_AT + 0x20).filter(|body| system.memory.mapping_at(body + LAST_AT + 8).is_some()) {
++            put(system, body + LAST_AT, to);
++        }
++        // the game's phase for one that isn't thrown does nothing at all
++        if let Some(keeper) = pointer(system, thrown - THROWN_AT + 0x2C) {
++            system.memory.write32(keeper + 8, if capture.dives() { FLY } else { IDLE });
++        }
++        if !capture.dives() {
++            still(system, state.page, thrown - THROWN_AT, "Spin");
++            crate::capture::sits(system, state.page, thrown - THROWN_AT, front[0].atan2(front[1]));
++        }
++        if system.memory.read32(block + FIGURE) == BOOMERANG {
++            system.memory.write32(block + FIGURE, cap.own);
++        }
++    }
++    state.capture = capture;
++    state.name = move_;
++    state.run = 0.0;
++    state.grounded = stands;
++    state.last = *now;
++    true
++}
++
++/// where everything of one of the game's classes is, for tests
++pub fn places(system: &mut System, class: u32) -> Vec<[f32; 3]> {
++    let mut all = crate::pipes::actors(system);
++    all.retain(|&one| system.memory.read32(one) == class && system.memory.read16(one + 0x54) == 0);
++    all.into_iter().filter_map(|one| crate::pipes::place(system, one)).collect()
++}
++
++/// the nearest of them goes there, from where Mario is, for tests. Class 0 is any that can be captured, that far before him
++pub fn bring(system: &mut System, class: u32, by: [f32; 3]) {
++    if system.odyssey.capture.on() {
++        return;
++    }
++    let Some((block, ..)) = player(system) else { return };
++    let me = [0, 4, 8].map(|i| f32::from_bits(system.memory.read32(block + i)));
++    let front = [0xC, 0x14].map(|i| f32::from_bits(system.memory.read32(block + i)));
++    let by = if class == 0 { [front[0] * by[2].abs(), by[1], front[1] * by[2].abs()] } else { by };
++    let mut all = crate::pipes::actors(system);
++    all.retain(|&one| system.memory.read16(one + 0x54) == 0 && if class == 0 { crate::capture::can(system, one) } else { system.memory.read32(one) == class });
++    let far = |system: &mut System, one: u32| crate::pipes::place(system, one).map_or(f32::MAX, |at| (at[0] - me[0]).hypot(at[2] - me[2]));
++    if let Some((away, one)) = all.into_iter().map(|one| (far(system, one), one)).min_by(|a, b| a.0.total_cmp(&b.0)) {
++        log::debug!("odyssey: brought {one:08X} from {away:.0} away, Mario at {me:.0?}");
++        move_to(system, one, [0, 1, 2].map(|i| me[i] + by[i]));
++    }
++}
++
++/// all of Mario, out of sight
++fn hide(system: &mut System, capture: &mut crate::capture::Capture) {
++    if let Some(actor) = actor(system) {
++        crate::cappy::hide(system, actor, &mut capture.hidden);
++    }
++}
++
 +/// steps he shows it: 3.5 seconds in Odyssey, w/ the world standing still
 +const WON_STEPS: u32 = 105;
 +/// how far over his hand it is
@@ -6434,7 +7267,7 @@ index 0000000..4932c81
 +}
 +
 +/// the same from anything in the game that has it
-+fn emit(system: &mut System, page: u32, actor: u32, name: &str) {
++pub(crate) fn emit(system: &mut System, page: u32, actor: u32, name: &str) {
 +    const EMIT: u32 = 0x27_BEA0;
 +    if page == 0 || system.memory.read32(EMIT) & 0xFFFF_0000 != 0xE92D_0000 {
 +        return;
@@ -6900,7 +7733,7 @@ index 0000000..4932c81
 +}
 +
 +/// one of the game's things doesn't feel Mario any more, nor he it, `off` says which of its sensors that took
-+fn pass_through(system: &mut System, off: &mut Vec<(u32, u32)>, one: u32) {
++pub(crate) fn pass_through(system: &mut System, off: &mut Vec<(u32, u32)>, one: u32) {
 +    let sensors = |system: &mut System, one: u32| -> Vec<u32> {
 +        let Some(group) = pointer(system, one + 0x30) else { return Vec::new() };
 +        let Some(list) = pointer(system, group + 8) else { return Vec::new() };
@@ -6931,7 +7764,7 @@ index 0000000..4932c81
 +}
 +
 +/// and now it does
-+fn let_feel(system: &mut System, off: &mut Vec<(u32, u32)>) {
++pub(crate) fn let_feel(system: &mut System, off: &mut Vec<(u32, u32)>) {
 +    for (sensor, owner) in off.drain(..) {
 +        if system.memory.mapping_at(sensor + 0x28).is_some() && system.memory.read32(sensor + 0x28) == owner && system.memory.read8(sensor + FEELS) == 0 {
 +            if let Err(error) = system.call_guest(FEEL, &[sensor], 100_000) {
@@ -10222,10 +11055,10 @@ index 3dba1ab..182fe3a 100644
  }
 diff --git a/crates/zakuro-core/src/shown.rs b/crates/zakuro-core/src/shown.rs
 new file mode 100644
-index 0000000..c2ff89e
+index 0000000..b78d4ab
 --- /dev/null
 +++ b/crates/zakuro-core/src/shown.rs
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,81 @@
 +//! everything the program draws over Super Mario 3D Land itself, gathered in one place for each way of showing it
 +use crate::System;
 +use zakuro_cpu::Bus;
@@ -10242,12 +11075,25 @@ index 0000000..c2ff89e
 +impl Bubble {
 +    pub(crate) fn now(system: &mut System) -> Option<Bubble> {
 +        let bubble = system.odyssey.bubble()?;
++        Bubble::at(system, bubble.at, bubble.size, bubble.seen)
++    }
++
++    /// the ghost of the best run: thinner the nearer it is to Mario
++    pub(crate) fn ghost(system: &mut System) -> Option<Bubble> {
++        let at = system.ghost.at()?;
++        let (block, ..) = crate::odyssey::player(system)?;
++        let far = [0u32, 1, 2].map(|i| (at[i as usize] - f32::from_bits(system.memory.read32(block + 4 * i))).powi(2)).iter().sum::<f32>().sqrt();
++        Bubble::at(system, [at[0], at[1] + 62.0, at[2]], 72.0, ((far - 60.0) / 260.0).clamp(0.12, 0.62))
++    }
++
++    /// a place in the level as the picture has it
++    fn at(system: &mut System, at: [f32; 3], size: f32, seen: f32) -> Option<Bubble> {
 +        let camera = crate::odyssey::actor(system).and_then(|actor| crate::freecam::current(system, actor))?;
 +        let angle = system.memory.read32(camera + crate::freecam::ANGLE);
 +        let angle = if system.memory.mapping_at(angle).is_some() { f32::from_bits(system.memory.read32(angle)) } else { 0.0 };
 +        let angle = if (5.0..=90.0).contains(&angle) { angle } else { crate::freecam::USUAL };
-+        let [x, y, one] = crate::snapshot::place(crate::snapshot::camera(system)?, angle, bubble.at)?;
-+        Some(Bubble { at: [x, y], size: bubble.size * one, seen: bubble.seen })
++        let [x, y, one] = crate::snapshot::place(crate::snapshot::camera(system)?, angle, at)?;
++        Some(Bubble { at: [if system.mirror { -x } else { x }, y], size: size * one, seen })
 +    }
 +}
 +
@@ -10259,13 +11105,18 @@ index 0000000..c2ff89e
 +    pub map: Option<crate::minimap::View>,
 +    pub clock: Option<crate::timer::Clock>,
 +    pub bubble: Option<Bubble>,
++    /// the fastest run so far, and where it is on the map
++    pub ghost: Option<Bubble>,
++    pub ghost_at: Option<[f32; 3]>,
++    /// left is right: the map has to turn too
++    pub mirror: bool,
 +    /// snapshot mode, and how long it's been on
 +    pub snapshot: Option<u32>,
 +}
 +
 +impl Shown {
 +    pub fn any(&self) -> bool {
-+        self.health.is_some() || self.medals.is_some() || self.moons.is_some() || self.map.is_some() || self.clock.is_some() || self.bubble.is_some() || self.snapshot.is_some()
++        self.health.is_some() || self.medals.is_some() || self.moons.is_some() || self.map.is_some() || self.clock.is_some() || self.bubble.is_some() || self.ghost.is_some() || self.snapshot.is_some()
 +    }
 +}
 +
@@ -10282,6 +11133,9 @@ index 0000000..c2ff89e
 +            map: self.minimap.view().cloned(),
 +            clock: self.timer.clock(),
 +            bubble: self.bubble,
++            ghost: self.spook,
++            ghost_at: self.ghost.at(),
++            mirror: self.mirror,
 +            snapshot: None,
 +        }
 +    }
@@ -12507,7 +13361,7 @@ index 0000000..fd4b788
 +    }
 +}
 diff --git a/crates/zakuro-core/src/state/mod.rs b/crates/zakuro-core/src/state/mod.rs
-index 50cfbc3..217e565 100644
+index 50cfbc3..a3c392a 100644
 --- a/crates/zakuro-core/src/state/mod.rs
 +++ b/crates/zakuro-core/src/state/mod.rs
 @@ -90,6 +90,11 @@ fn images(system: &System) -> Images {
@@ -12540,7 +13394,7 @@ index 50cfbc3..217e565 100644
          let console = saved.console;
          self.exited = console.exited;
          self.broke = console.broke;
-@@ -223,6 +232,20 @@ impl System {
+@@ -223,6 +232,21 @@ impl System {
          self.recompiled_instructions = console.recompiled_instructions;
          // an enhancement that's off now but was on when the state was saved puts back what it overwrote at the next frame
          let mut overwrote: std::collections::HashMap<String, BTreeMap<u32, Overwrote>> = console.enhancements.into_iter().collect();
@@ -12556,12 +13410,13 @@ index 50cfbc3..217e565 100644
 +        self.moons.loaded();
 +        self.gates.loaded();
 +        self.timer.loaded();
++        self.ghost.loaded();
 +        self.snapshot.loaded();
 +        self.minimap.loaded(&map);
          for cheat in self.cheats.iter_mut().filter(|cheat| cheat.builtin) {
              cheat.overwrote = overwrote.remove(&cheat.name).unwrap_or_default();
          }
-@@ -235,6 +258,16 @@ impl System {
+@@ -235,6 +259,16 @@ impl System {
      }
  }
  
@@ -12772,10 +13627,10 @@ index 0000000..0d74edd
 +}
 diff --git a/crates/zakuro-core/src/switches.rs b/crates/zakuro-core/src/switches.rs
 new file mode 100644
-index 0000000..64b3be9
+index 0000000..22743d5
 --- /dev/null
 +++ b/crates/zakuro-core/src/switches.rs
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,194 @@
 +//! Super Mario 3D Land's extras, one switch each, in the groups the menus show them in: the desktop app and the PS5
 +//! both draw this list, so a new one is a line here and the place that asks for it
 +
@@ -12805,10 +13660,11 @@ index 0000000..64b3be9
 +    Switch { key, group, name, about, files, start }
 +}
 +
-+pub const SWITCHES: [Switch; 16] = [
++pub const SWITCHES: [Switch; 20] = [
 +    one("odyssey_cappy", 0, "Cappy", false, true, "Off keeps the cap on Mario's head, all the other moves stay."),
 +    one("cappy_collects", 0, "Cappy collects", false, true, "On, Cappy brings back the coins, Star Medals and items he flies through. Off, only Mario collects them. Blocks and enemies he hits either way."),
 +    one("odyssey_every_powerup", 0, "Cappy with every power-up", false, false, "Cappy also goes with fire, Tanooki, boomerang and the rest. While Mario has one of those, one button throws Cappy and the other stays the power-up's."),
++    one("captures", 0, "Captures", true, false, "Throw Cappy at a Goomba, Paragoomba, Bullet Bill or Cheep Cheep and Mario takes it over. Goombas stack when they land on each other. Crouch lets go."),
 +    one("odyssey_pipes", 0, "Quicker pipes", false, false, "Rolling or ground pounding into a pipe goes straight in, like in Odyssey."),
 +    one("odyssey_sounds", 0, "Odyssey sounds", true, false, "Mario's moves and Cappy sound like in Odyssey. Needs SoundData in your files."),
 +    one("odyssey_moons", 1, "Power Moons", true, false, "Three to five in every level, hidden away from the Star Medals. Mario or Cappy takes them, and they give all the health back. The ones found before are blue. From the next start of the game on."),
@@ -12818,10 +13674,13 @@ index 0000000..64b3be9
 +    one("bubble_rescue", 2, "Bubble rescue", false, false, "A fall into a pit costs one heart, or the power-up, and a bubble carries Mario back to safe ground. With his last heart, or small, he's lost like always. Lava is still lava."),
 +    one("mini_map", 3, "Mini map", false, false, "Where Mario is in the level from above, with its coins, Star Medals, moons, enemies, pipes and flags. North is up."),
 +    one("speedrun_timer", 3, "Speedrun timer", false, false, "Times every level to the flagpole and keeps the best one. Pauses don't count."),
++    one("ghost_run", 3, "Ghost of the best run", false, false, "Mario's fastest run through a level comes along as a ghost, from the second time on. Beat it to the flagpole."),
 +    one("snapshot_mode", 3, "Snapshot mode", false, false, "Down on the D-pad stops the game for a picture from anywhere, like in Odyssey. Sticks move and turn, L and R zoom, left and right tilt, X starts over, B goes on."),
 +    one("daredevil", 4, "Daredevil", false, false, "One hit and it's over, whatever Mario has on. No bubble comes for him either."),
 +    one("moon_gravity", 4, "Moon gravity", false, false, "Mario jumps and falls like in the Moon Kingdom. Everybody else stays on the ground."),
 +    one("night", 4, "Night", false, false, "The sun is down in every level. Mind the edges."),
++    one("super_speed", 4, "Super speed", false, false, "Mario runs almost twice as fast. The edges come almost twice as fast too."),
++    one("mirror_mode", 4, "Mirror mode", false, false, "Every level the other way round: left is right, and nothing is where Mario remembers it."),
 +];
 +
 +#[derive(Debug, Clone, PartialEq, Eq)]
@@ -12872,10 +13731,15 @@ index 0000000..64b3be9
 +            rescue: self.on("bubble_rescue"),
 +            daredevil: self.on("daredevil"),
 +            floaty: self.on("moon_gravity"),
++            captures: self.on("captures"),
++            fast: self.on("super_speed"),
 +        };
 +        system.timer.enabled = self.on("speedrun_timer");
 +        system.snapshot.enabled = self.on("snapshot_mode");
 +        system.night = self.on("night");
++        system.mirror = self.on("mirror_mode");
++        system.ghost.enabled = self.on("ghost_run");
++        system.timer.follow = self.on("ghost_run");
 +        system.gates.enabled = self.on("odyssey_moons") && self.on("moon_gates");
 +        system.minimap.shown = self.on("mini_map");
 +    }
@@ -12949,7 +13813,7 @@ index 0000000..64b3be9
 +    fn a_group_opens_and_closes() {
 +        assert_eq!(items(0, true).len(), 4 + GROUPS.len());
 +        assert_eq!(items(0xFF, false).len(), 3 + GROUPS.len() + SWITCHES.len());
-+        assert_eq!(items(0b10, false)[5], Item::Switch(5));
++        assert_eq!(items(0b10, false)[5], Item::Switch(SWITCHES.iter().position(|switch| switch.group == 1).unwrap_or(0)));
 +    }
 +
 +    #[test]
@@ -12963,10 +13827,10 @@ index 0000000..64b3be9
 +}
 diff --git a/crates/zakuro-core/src/timer.rs b/crates/zakuro-core/src/timer.rs
 new file mode 100644
-index 0000000..d31429d
+index 0000000..3169f7a
 --- /dev/null
 +++ b/crates/zakuro-core/src/timer.rs
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,109 @@
 +//! A speedrun clock for Super Mario 3D Land's levels, counted in the game's own pictures, so a slow computer costs nobody
 +//! time. Pauses don't count. The best time of each level is kept in a file next to the saves.
 +use std::collections::BTreeMap;
@@ -12989,6 +13853,8 @@ index 0000000..d31429d
 +#[derive(Debug, Clone, Default)]
 +pub struct Timer {
 +    pub enabled: bool,
++    /// runs unseen, for the ghost
++    pub follow: bool,
 +    level: Option<String>,
 +    now: u32,
 +    still: u32,
@@ -13007,13 +13873,18 @@ index 0000000..d31429d
 +        (self.enabled && self.level.is_some()).then_some(Clock { now: self.now, best: self.before, done: self.done })
 +    }
 +
++    /// the level, how long he's under way there, and once he's at the flagpole whether that was the fastest
++    pub(crate) fn run(&self) -> Option<(&str, u32, Option<bool>)> {
++        Some((self.level.as_deref()?, self.now, self.done))
++    }
++
 +    /// after a saved state: this isn't a run to keep
 +    pub(crate) fn loaded(&mut self) {
-+        *self = Timer { enabled: self.enabled, best: self.best.take(), ..Default::default() };
++        *self = Timer { enabled: self.enabled, follow: self.follow, best: self.best.take(), ..Default::default() };
 +    }
 +
 +    pub(crate) fn frame(&mut self, system: &mut System) {
-+        if !self.enabled || !crate::odyssey::fits(system) {
++        if !self.enabled && !self.follow || !crate::odyssey::fits(system) {
 +            self.level = None;
 +            return;
 +        }
@@ -14312,15 +15183,16 @@ index aaac9d6..f678be9 100644
          &self.entries
      }
 diff --git a/crates/zakuro-gpu/src/lib.rs b/crates/zakuro-gpu/src/lib.rs
-index 2b4a1e9..0f3ba05 100644
+index 2b4a1e9..8f40308 100644
 --- a/crates/zakuro-gpu/src/lib.rs
 +++ b/crates/zakuro-gpu/src/lib.rs
-@@ -20,15 +20,21 @@ pub mod shader;
+@@ -20,15 +20,22 @@ pub mod shader;
  pub mod state;
  pub mod tev;
  pub mod texture;
 +pub mod widescreen;
 +pub mod night;
++pub mod mirror;
 +pub mod snapshot;
  
  use format::ColorFormat;
@@ -14338,7 +15210,7 @@ index 2b4a1e9..0f3ba05 100644
  /// how the GPU reaches guest memory
  pub trait GpuMemory {
      fn read(&mut self, addr: u32, out: &mut [u8]);
-@@ -185,6 +191,7 @@ pub struct Gpu {
+@@ -185,6 +192,7 @@ pub struct Gpu {
      pub busy: std::time::Duration,
      /// decoded textures and the lighting tables, kept across draws
      resources: raster::Resources,
@@ -14346,7 +15218,7 @@ index 2b4a1e9..0f3ba05 100644
      /// frame interpolation's record of the draws, none while it's off
      interpolation: Option<interpolation::Interpolation>,
      /// the copy of the registers and shader units that walks each command list ahead of the real walk, see scout
-@@ -227,6 +234,7 @@ impl Gpu {
+@@ -227,6 +235,7 @@ impl Gpu {
              vertices_drawn: 0,
              busy: std::time::Duration::ZERO,
              resources: raster::Resources::default(),
@@ -14354,7 +15226,7 @@ index 2b4a1e9..0f3ba05 100644
              interpolation: None,
              scout: None,
              scouting: false,
-@@ -376,6 +384,7 @@ impl Gpu {
+@@ -376,6 +385,7 @@ impl Gpu {
          output_dimensions: u32,
          flags: u32,
      ) {
@@ -14362,7 +15234,7 @@ index 2b4a1e9..0f3ba05 100644
          let input_width = input_dimensions & 0xFFFF;
          let input_height = input_dimensions >> 16;
  
-@@ -1087,6 +1096,86 @@ impl Gpu {
+@@ -1087,6 +1097,95 @@ impl Gpu {
      /// kept out of write_internal, where every write paid for the stack a draw needs
      #[inline(never)]
      fn draw<M: GpuMemory>(&mut self, memory: &mut M, renderer: &mut dyn Renderer, indexed: bool) {
@@ -14373,9 +15245,15 @@ index 2b4a1e9..0f3ba05 100644
 +            return;
 +        }
 +        let unwidened = self.widen_projection();
-+        let unmoved = snapshot.then(|| self.vertex_shader.float_uniforms.clone());
++        let mirror = top && mirror::on() && self.internal[REG_DEPTH_COLOR_MASK] & 1 != 0 && widescreen::deep(&self.vertex_shader.float_uniforms);
++        let unmoved = (snapshot || mirror).then(|| self.vertex_shader.float_uniforms.clone());
 +        if snapshot {
 +            snapshot::look(&mut self.vertex_shader.float_uniforms);
++        }
++        let faces = self.internal[registers::REG_FACE_CULLING];
++        if mirror {
++            mirror::turn(&mut self.vertex_shader.float_uniforms);
++            self.internal[registers::REG_FACE_CULLING] = mirror::culls(faces);
 +        }
 +        let viewport = self.giant_viewport(memory, indexed);
 +        let dark = night::on() && top && widescreen::deep(&self.vertex_shader.float_uniforms) && self.night.begin(&mut self.internal[..], &mut self.resources.fog_table);
@@ -14387,6 +15265,9 @@ index 2b4a1e9..0f3ba05 100644
 +            for (register, value) in GIANT_REGISTERS.into_iter().zip(registers) {
 +                self.internal[register] = value;
 +            }
++        }
++        if mirror {
++            self.internal[registers::REG_FACE_CULLING] = faces;
 +        }
 +        if let Some(uniforms) = unmoved {
 +            self.vertex_shader.float_uniforms = uniforms;
@@ -14449,6 +15330,62 @@ index 2b4a1e9..0f3ba05 100644
          if self.scouting {
              self.prepare_shaders();
              let handed = raster::hand_out(
+diff --git a/crates/zakuro-gpu/src/mirror.rs b/crates/zakuro-gpu/src/mirror.rs
+new file mode 100644
+index 0000000..c097565
+--- /dev/null
++++ b/crates/zakuro-gpu/src/mirror.rs
+@@ -0,0 +1,50 @@
++//! a game's 3D the other way round, left for right: the projection's row across the screen turns its sign, and what is culled
++//! by the way it's wound turns too. Flat things and the counters stay as they are, so texts can be read
++use std::sync::atomic::{AtomicBool, Ordering};
++
++use crate::shader::{Vec4, FLOAT_UNIFORMS};
++
++/// where 3D Land's shaders have the projection
++const PROJECTION: usize = 86;
++
++static ON: AtomicBool = AtomicBool::new(false);
++
++pub fn set(on: bool) {
++    ON.store(on, Ordering::Relaxed);
++}
++
++pub fn on() -> bool {
++    ON.load(Ordering::Relaxed)
++}
++
++/// the screen is on its side in the console: across is the first or the second row, the one that reaches less far
++pub fn turn(uniforms: &mut [Vec4; FLOAT_UNIFORMS]) {
++    let length = |row: Vec4| (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
++    let across = if length(uniforms[PROJECTION]) < length(uniforms[PROJECTION + 1]) { PROJECTION } else { PROJECTION + 1 };
++    uniforms[across] = uniforms[across].map(|v| -v);
++}
++
++/// front faces and back faces change places: 1 and 2, 0 keeps both
++pub fn culls(mode: u32) -> u32 {
++    match mode & 3 {
++        1 => mode & !3 | 2,
++        2 => mode & !3 | 1,
++        _ => mode,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn it_turns_the_row_across_and_the_faces() {
++        let mut uniforms = [[0.0; 4]; FLOAT_UNIFORMS];
++        uniforms[PROJECTION] = [0.0, 1.7, 0.0, 0.0];
++        uniforms[PROJECTION + 1] = [-1.0, 0.0, 0.1, 0.0];
++        turn(&mut uniforms);
++        assert_eq!(uniforms[PROJECTION], [0.0, 1.7, 0.0, 0.0]);
++        assert_eq!(uniforms[PROJECTION + 1][0], 1.0);
++        assert_eq!([0, 1, 2].map(culls), [0, 2, 1]);
++    }
++}
 diff --git a/crates/zakuro-gpu/src/night.rs b/crates/zakuro-gpu/src/night.rs
 new file mode 100644
 index 0000000..dbb6b15
@@ -15271,7 +16208,7 @@ index 0000000..744f773
 +}
 diff --git a/crates/zakuro-ps5/src/lib.rs b/crates/zakuro-ps5/src/lib.rs
 new file mode 100644
-index 0000000..a8deaee
+index 0000000..e14e1ca
 --- /dev/null
 +++ b/crates/zakuro-ps5/src/lib.rs
 @@ -0,0 +1,751 @@
@@ -15861,7 +16798,7 @@ index 0000000..a8deaee
 +                Row::new("Right stick turns the camera", Some(["Off", "On", "On, inverted"][usize::from(self.display.camera).min(2)].to_owned()), "The 3DS game only had the D-pad for this. The D-pad still works."),
 +                Row::new("L2 and R2 use the spare item", on(self.display.item_button), "Instead of touching it. The touchpad works too."),
 +                Row::new("Swap L1/R1 and L2/R2", on(self.display.swap), "L2 and R2 crouch, L1 and R1 use the spare item. In the menu nothing changes."),
-+                Row::new("Vibration (test)", on(self.display.vibration), "New and not tried on many controllers yet: save first, and turn it off if anything acts up. Shakes for hits, hard landings, enemies, the checkpoint, the goal, Bowser and buried moons."),
++                Row::new("Vibration (test)", on(self.display.vibration), "Not proven safe yet: an older test once made the whole PS5 crash. Save first, and leave it off if you're not testing. Shakes for hits, hard landings, enemies, the checkpoint, the goal, Bowser and buried moons."),
 +            ],
 +            menu::ODYSSEY if !odyssey::fits(system) => Vec::new(),
 +            menu::ODYSSEY => switches::items(self.display.open, false)
@@ -16808,10 +17745,10 @@ index 8547446..e171b84 100644
          let reports = self.pro.reports();
 diff --git a/crates/zakuro/src/hud.rs b/crates/zakuro/src/hud.rs
 new file mode 100644
-index 0000000..1383101
+index 0000000..454d0f8
 --- /dev/null
 +++ b/crates/zakuro/src/hud.rs
-@@ -0,0 +1,486 @@
+@@ -0,0 +1,524 @@
 +//! what shows over Super Mario 3D Land with the Odyssey moves, shared by the desktop app and the PS5: the health
 +
 +use egui::{pos2, vec2, Color32, Pos2, Rect, Stroke};
@@ -16838,6 +17775,9 @@ index 0000000..1383101
 +    if let Some(bubble) = shown.bubble {
 +        self::bubble(ctx, top, bubble);
 +    }
++    if let Some(ghost) = shown.ghost {
++        self::ghost(ctx, top, ghost);
++    }
 +    if let Some(count) = shown.moons {
 +        moon_name(ctx, top, count);
 +        // while he shows a moon there's nothing else
@@ -16847,7 +17787,7 @@ index 0000000..1383101
 +        buried(ctx, top, count);
 +    }
 +    if let Some(view) = &shown.map {
-+        map(ctx, top, view, layout == ScreenLayout::TopWithPiece);
++        map(ctx, top, view, layout == ScreenLayout::TopWithPiece, shown);
 +    }
 +    let medals = shown.medals.filter(|_| matches!(layout, ScreenLayout::TopOnly | ScreenLayout::TopWithPiece));
 +    if let Some(count) = medals {
@@ -16871,6 +17811,37 @@ index 0000000..1383101
 +        let one = top.height() / 720.0;
 +        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("snapshot"))).with_clip_rect(top);
 +        line(&painter, pos2(top.center().x, top.bottom() - 40.0 * one), "Sticks: move and turn    L / R: zoom    D-pad left / right: tilt    X: start over    B: back", 21.0 * one, seen);
++    }
++}
++
++/// the ghost of the best run: Mario's shape in pale light, his cap on and no legs
++fn ghost(ctx: &egui::Context, top: Rect, ghost: Bubble) {
++    let half = top.height() / 2.0;
++    let middle = top.center() + vec2(ghost.at[0], -ghost.at[1]) * half;
++    let one = ghost.size * half;
++    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("ghost"))).with_clip_rect(top);
++    let color = |[r, g, b]: [u8; 3], part: f32| Color32::from_rgba_unmultiplied(r, g, b, (255.0 * part * ghost.seen) as u8);
++    let shape = |points: Vec<[f32; 2]>, color: Color32| {
++        // all of them can be seen from their middle
++        let (n, mut mesh) = (points.len() as u32, egui::Mesh::default());
++        let sum = points.iter().fold([0.0, 0.0], |s, p| [s[0] + p[0], s[1] + p[1]]);
++        mesh.colored_vertex(middle + vec2(sum[0], -sum[1]) / n as f32 * one, color);
++        points.iter().for_each(|p| mesh.colored_vertex(middle + vec2(p[0], -p[1]) * one, color));
++        (0..n).for_each(|i| mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n));
++        painter.add(egui::Shape::mesh(mesh));
++    };
++    let time = ctx.input(|input| input.time) as f32;
++    // the body, w/ a hem that waves
++    let mut body: Vec<[f32; 2]> = (0..=12).map(|i| (i as f32 / 12.0 * std::f32::consts::PI).sin_cos()).map(|(s, c)| [0.52 * c, 0.05 + 0.42 * s]).collect();
++    body.extend((0..=12).map(|i| [-0.52 + i as f32 / 12.0 * 1.04, -0.82 + 0.09 * (i as f32 * 1.57 + time * 7.0).sin()]));
++    shape(body, color([170, 210, 255], 0.75));
++    let round = |x: f32, y: f32, w: f32, h: f32| (0..20).map(|i| (i as f32 / 20.0 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| [x + w * c, y + h * s]).collect::<Vec<_>>();
++    shape(round(0.0, 0.42, 0.46, 0.42), color([215, 235, 255], 0.95));
++    let cap = (0..=14).map(|i| (i as f32 / 14.0 * std::f32::consts::PI).sin_cos()).map(|(s, c)| [0.5 * c, 0.58 + 0.42 * s]).collect();
++    shape(cap, color([120, 170, 255], 1.0));
++    shape(round(0.0, 0.58, 0.56, 0.09), color([95, 145, 240], 1.0));
++    for x in [-0.15, 0.15] {
++        shape(round(x, 0.36, 0.06, 0.12), color([40, 60, 120], 1.0));
 +    }
 +}
 +
@@ -17182,14 +18153,15 @@ index 0000000..1383101
 +
 +/// the level around Mario from above, north up, in the bottom right corner of the top screen
 +/// `item`: the spare item is in that corner already
-+fn map(ctx: &egui::Context, top: Rect, view: &View, item: bool) {
++fn map(ctx: &egui::Context, top: Rect, view: &View, item: bool, shown: &Shown) {
 +    let one = top.height() / 720.0;
 +    let side = 205.0 * one;
 +    let frame = Rect::from_min_size(top.right_bottom() - vec2(side + 18.0 * one, side + if item { 176.0 } else { 18.0 } * one), vec2(side, side));
 +    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("mini map"))).with_clip_rect(frame.intersect(top));
 +    painter.rect_filled(frame, side * 0.09, Color32::from_rgba_unmultiplied(15, 22, 40, 190));
 +    let scale = side / 2.0 / REACH;
-+    let at = |x: f32, z: f32| frame.center() + vec2(x - view.mario[0], z - view.mario[2]) * scale;
++    let across = if shown.mirror { -1.0 } else { 1.0 };
++    let at = |x: f32, z: f32| frame.center() + vec2((x - view.mario[0]) * across, z - view.mario[2]) * scale;
 +    // what's a room or a storey away isn't around him
 +    let storey = |high: f32| (high - view.mario[1]).abs();
 +    let mut floors: Vec<(f32, [Pos2; 3])> = Vec::new();
@@ -17248,6 +18220,9 @@ index 0000000..1383101
 +        Kind::Medal | Kind::Moon => 5,
 +    });
 +    let dark = Stroke::new((side * 0.008).max(1.0), Color32::from_black_alpha(200));
++    if let Some(spot) = shown.ghost_at.map(|place| at(place[0], place[2])).filter(|&spot| inner.contains(spot)) {
++        painter.circle(spot, small * 1.2, Color32::from_rgba_unmultiplied(190, 225, 255, 210), dark);
++    }
 +    for (kind, place) in things {
 +        let mut spot = at(place[0], place[2]);
 +        if !inner.contains(spot) {
@@ -17291,7 +18266,7 @@ index 0000000..1383101
 +        }
 +    }
 +    // Mario: a red arrow the way he goes
-+    let front = vec2(view.front[0], view.front[1]);
++    let front = vec2(view.front[0] * across, view.front[1]);
 +    let across = vec2(-front.y, front.x);
 +    let size = small * 1.7;
 +    let middle = frame.center();
