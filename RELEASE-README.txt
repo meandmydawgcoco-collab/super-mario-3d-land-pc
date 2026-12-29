@@ -1,0 +1,59 @@
+Super Mario 3D Land on PC  --  BRING YOUR OWN GAME
+==================================================
+
+This folder contains NO game files. You need your own decrypted copy of the game, dumped from your own 3DS with
+GodMode9. The Odyssey options need the European version (0004000000053F00); other versions play the plain game.
+
+1. Double-click "Play Super Mario 3D Land.exe".
+2. Pick your decrypted game (.cia, .3ds, .cci or .cxi).
+3. The first time, it recompiles the game into PC code (5 to 20 minutes). If gcc isn't installed, it offers to
+   install it (MSYS2, about 500 MB). After that, every click goes straight to playing.
+
+Controls: your controller works like the 3DS's buttons.
+  Hold Back or press F2  menu: cheats, display, Odyssey options, save states (LB / RB or Q / E change tabs, B or Esc goes back)
+  Esc or Home button ... the same Odyssey options, settings, save states, for the mouse
+  F11 .................. full screen on / off
+
+Odyssey options, BETA: this part is new, expect a rough edge here and there. The rest of the game isn't beta.
+(off unless you turn them on, and you can change them any time, also in a level):
+  Mario moves like in Odyssey
+    Off ....................... the game exactly as it is
+    On ........................ Odyssey's moves with animations made for this, no other files needed
+    On, with your Odyssey files  the same moves with Mario's real Odyssey animations and the real Cappy, read from
+                               your own copy of Super Mario Odyssey: pick the folder with its files (romfs)
+  Cappy ........................ on or off. Off keeps the cap on Mario's head, all other moves stay
+  Quicker pipes ................ roll or ground pound into a pipe to go straight in. With Odyssey's pipe sounds if you picked your files
+  Odyssey sounds ............... Mario's moves, Cappy, pipes and water sound like in Odyssey. Only with your Odyssey files:
+                               it reads the folder SoundData next to ObjectData. Luigi keeps his own voice
+  Cappy with every power-up .... fire, Tanooki, boomerang and the rest too: X throws Cappy then, Y stays the power-up's own
+  Cappy collects ............... on, he brings back the coins, Star Medals and items he flies through
+  Camera
+    The game's own / Free / Behind Mario ... the right stick turns it. Some places keep the game's own camera.
+
+Moves:
+  Run without holding a button, double and triple jump, longer long jump, high backflip and side flip
+  X or Y ............... throw Cappy. Hold it to keep him out, and jump on him for a bounce
+  X or Y again ......... while he's out: he goes for the nearest enemy, or comes back sooner
+  D-pad up / down + X .. throw him up, or low and far along the ground
+  Jump as you catch him  one more jump in the air
+  LB in the air, X ..... dive. Dive onto Cappy to bounce, then throw and dive once more. Hold LB as you land to roll on
+  LB on the run, X ..... roll, X again to go faster, jump or long jump out of it
+  Stick round and round  spin; jump for a spin jump, X throws Cappy in a circle around you
+  LB in the air, jump right after landing ... ground-pound jump
+  LB as you land from a ground pound, X ... a much faster roll
+  Trick jump ........... hold Y to keep Cappy out in front, jump, ground pound (LB), roll with X into him: a high, long bounce
+  Fall past an edge .... Mario grabs it: stick sideways moves along, stick up or jump climbs, stick back lets go
+  In water ............. Odyssey's swimming, quick swim, dive to the bottom, Cappy too
+  Fire, Tanooki, Boomerang and the other suits keep their own buttons and powers.
+
+More pages in the same menu (hold Back or press F2; they need the European version):
+  Controls .... swap LB/RB with LT/RT, and vibration. Both off unless you turn them on
+  Teleport .... to spots in the level you're in, or to any level. What you finish counts for the level you went in by
+  Leftovers ... a room with 18 things that are in the game's files but in almost none of its levels
+  Debug ....... for when you're stuck: back to safe ground, lift Mario up, give up this try, pick a power-up
+  For nerds ... odd things Nintendo left in the game
+
+Portable: a folder named "portable" (or an empty file "portable.txt") next to the exe keeps everything in this folder.
+
+Zakuro and 3dsrecomp are by fearkov (MIT, LICENSE-zakuro.txt).
+Super Mario 3D Land and Super Mario Odyssey are (c) Nintendo. Not affiliated with Nintendo.

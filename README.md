@@ -1,0 +1,64 @@
+# super-mario-3d-land-pc
+
+> [!WARNING]
+> **NEVER run random, untrusted PowerShell scripts from strangers.** Not from issues, comments, Discord or videos.
+> This project never asks you to paste one. If a comment tells you to run one, don't, and report it.
+
+**Super Mario 3D Land** (Nintendo 3DS) running natively on **Windows**, in widescreen and up to 4K, with optional
+**Super Mario Odyssey moves** (beta), Cappy, and a free camera. Every extra is off until you turn it on.
+
+> ## 🎮 BRING YOUR OWN GAME
+>
+> **This repo contains no game files, and it never will.** You need your **own** decrypted copy, dumped from **your own**
+> 3DS with [GodMode9](https://github.com/d0k3/GodMode9). The extras need the European version (`0004000000053F00`);
+> other versions play the plain game.
+
+## Play
+
+1. Unpack the download anywhere and double-click **Play Super Mario 3D Land.exe**.
+2. Pick your decrypted game (`.cia`, `.3ds`, `.cci` or `.cxi`).
+3. The first start turns the game into PC code (5 to 20 minutes). After that it starts right away.
+
+## Odyssey options (beta)
+
+> **Beta:** only this Odyssey part is in beta. It's new, so expect a rough edge here and there. With it off, the game plays exactly as it is.
+
+Hold **Back** on a controller, or press **F2**, and open the **Odyssey** tab. You can change these any time, also in a level.
+
+| Option | Choices |
+| --- | --- |
+| **Mario moves like in Odyssey** | **Off** · **On** (animations made for this port, no other files needed) · **On, with your Odyssey files** (the real animations and the real Cappy, read from your own copy of Super Mario Odyssey) |
+| **Cappy** | On or off. Off keeps the cap on Mario's head, all the other moves stay |
+| **Quicker pipes** | Roll or ground pound into a pipe to go straight in |
+| **Odyssey sounds** | Mario's moves, Cappy, pipes and water sound like in Odyssey, read from your own files (`SoundData` next to `ObjectData`). Luigi keeps his own voice |
+| **Cappy with every power-up** | Cappy goes with fire, Tanooki, boomerang and the rest too: X throws him, Y stays the power-up's own |
+| **Cappy collects** | On, he brings back the coins, Star Medals and items he flies through. Off, only Mario collects them |
+| **Camera** | **The game's own** · **Free** · **Behind Mario**: the right stick turns it, and walls push it closer |
+
+Moves: running without a button, double and triple jump, long jump, backflip, side flip, ground-pound jump, dive, belly slide, roll
+and roll boost, spin and spin jump, grabbing ledges (along them and up), swimming, and Cappy: throw, hold, up, low, around you, at the
+nearest enemy, bouncing on him, the extra jump as you catch him, dive, bounce, dive chains, and the vault trick jump (hold him out, ground pound, roll into him).
+Not included: capturing enemies, picking things up, 8-bit pipes, two-player Cappy. Fire, Tanooki, Boomerang and the other suits keep their own buttons.
+The full list of buttons is in [RELEASE-README.txt](RELEASE-README.txt).
+
+## More in the menu
+
+| Tab | What it does |
+| --- | --- |
+| **Controls** | Swap LB/RB with LT/RT, and controller vibration. Both are off until you turn them on |
+| **Teleport** | To spots in the level you're in, or to any level of the game. What you finish counts for the level you went in by |
+| **Leftovers** | A room with 18 things that sit in the game's files but in almost none of its levels. The app makes it from your own copy |
+| **Debug** | For when you're stuck: back to safe ground, lift Mario up, give up this try, pick a power-up |
+| **For nerds** | Odd things Nintendo left in the game |
+
+## Build it yourself
+
+1. Get [Zakuro](https://github.com/fearkov/zakuro) at tag `v0.2.33`.
+2. In its folder: `git apply --whitespace=nowarn path/to/zakuro-patch/super-mario-3d-land.patch`
+3. `cargo build --release -p zakuro`, then `cargo build --release` in `launcher/`, and put both programs in one folder.
+
+## Credits
+
+[Zakuro](https://github.com/fearkov/zakuro) and 3dsrecomp by fearkov (MIT, see `zakuro-patch/LICENSE-zakuro.txt`).
+What is known about the game's code: [redpepper](https://github.com/3dsdecomp/redpepper).
+Super Mario 3D Land and Super Mario Odyssey are © Nintendo. This project is not affiliated with Nintendo.
