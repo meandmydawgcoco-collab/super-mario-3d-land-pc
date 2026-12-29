@@ -30,6 +30,19 @@ Odyssey options, BETA: this part is new, expect a rough edge here and there. The
   Camera
     The game's own / Free / Behind Mario ... the right stick turns it. Some places keep the game's own camera.
   Camera with bosses ........... the same as everywhere, from above, or the game's own, for Boom Boom, Pom Pom and Bowser
+  Power Moons .................. with your Odyssey files: three to five in every level, 351 in all, each with its own title.
+                               For Mario or Cappy to take. From the next start on.
+                               The ones you found are in odyssey-moons.txt, in the folder with your saves
+  Buried moons ................. from World 2 on, most levels have a moon under the ground: ground pound where the signal is quickest
+  Moons open the gates ......... levels locked behind Star Medals also open with that many Power Moons
+  Odyssey health ............... with your Odyssey files: three hits, no small Mario and no power-ups. A coin gives one back,
+                               a power-up all three. A Life-Up Heart makes it six. The star still makes Mario invincible
+  Bubble rescue ................ a fall into a pit costs one heart or the power-up, and a bubble brings Mario back. Not out of lava
+  Mini map ..................... the level around Mario from above, with coins, Star Medals, moons, enemies, pipes and flags
+  Speedrun timer ............... times every level to the flagpole. The best ones are in odyssey-times.txt, next to the moons
+  Snapshot mode ................ down on the D-pad stops the game for a picture. Sticks move and turn, L and R zoom,
+                               left and right tilt, X starts over, B goes on
+  Daredevil / Moon gravity / Night ... one hit and it's over / jumps like in the Moon Kingdom / the sun is down everywhere
 
 Moves:
   Run without holding a button, double and triple jump, longer long jump, high backflip and side flip
