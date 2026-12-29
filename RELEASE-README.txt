@@ -29,6 +29,7 @@ Odyssey options, BETA: this part is new, expect a rough edge here and there. The
   Cappy collects ............... on, he brings back the coins, Star Medals and items he flies through
   Camera
     The game's own / Free / Behind Mario ... the right stick turns it. Some places keep the game's own camera.
+  Camera with bosses ........... the same as everywhere, from above, or the game's own, for Boom Boom, Pom Pom and Bowser
 
 Moves:
   Run without holding a button, double and triple jump, longer long jump, high backflip and side flip
@@ -38,6 +39,8 @@ Moves:
   Jump as you catch him  one more jump in the air
   LB in the air, X ..... dive. Dive onto Cappy to bounce, then throw and dive once more. Hold LB as you land to roll on
   LB on the run, X ..... roll, X again to go faster, jump or long jump out of it
+  Getting hit .......... with your Odyssey files: Mario is thrown back, sits and gets up again, without the game stopping
+  Standing still ....... with your Odyssey files: he stretches, sits down and falls asleep
   Stick round and round  spin; jump for a spin jump, X throws Cappy in a circle around you
   LB in the air, jump right after landing ... ground-pound jump
   LB as you land from a ground pound, X ... a much faster roll

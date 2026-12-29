@@ -34,11 +34,13 @@ Hold **Back** on a controller, or press **F2**, and open the **Odyssey** tab. Yo
 | **Cappy with every power-up** | Cappy goes with fire, Tanooki, boomerang and the rest too: X throws him, Y stays the power-up's own |
 | **Cappy collects** | On, he brings back the coins, Star Medals and items he flies through. Off, only Mario collects them |
 | **Camera** | **The game's own** · **Free** · **Behind Mario**: the right stick turns it, and walls push it closer |
+| **Camera with bosses** | The same as everywhere, **from above**, or the game's own: for Boom Boom, Pom Pom and Bowser |
 
 Moves: running without a button, double and triple jump, long jump, backflip, side flip, ground-pound jump, dive, belly slide, roll
 and roll boost, spin and spin jump, grabbing ledges (along them and up), swimming, and Cappy: throw, hold, up, low, around you, at the
 nearest enemy, bouncing on him, the extra jump as you catch him, dive, bounce, dive chains, and the vault trick jump (hold him out, ground pound, roll into him).
 Not included: capturing enemies, picking things up, 8-bit pipes, two-player Cappy. Fire, Tanooki, Boomerang and the other suits keep their own buttons.
+With your Odyssey files Mario also takes hits like in Odyssey (thrown back, without the game stopping), and dozes off when you leave him alone.
 The full list of buttons is in [RELEASE-README.txt](RELEASE-README.txt).
 
 ## More in the menu

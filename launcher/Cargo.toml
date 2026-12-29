@@ -1,6 +1,6 @@
 [package]
 name = "super-mario-3d-land-launcher"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 description = "One click: recompile your own Super Mario 3D Land once, then play it in the patched Zakuro"

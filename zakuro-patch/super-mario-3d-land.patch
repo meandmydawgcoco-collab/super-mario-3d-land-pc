@@ -57,7 +57,7 @@ index 36dd150..ac76432 100644
 +# zakuro_ps5_main comes from the program linking the core in (zakuro-ps5), not from here
 +ps5-extras = ["ps5"]
 diff --git a/crates/zakuro-core/examples/boot.rs b/crates/zakuro-core/examples/boot.rs
-index 2dba0a4..2ad49db 100644
+index 2dba0a4..0b52d7f 100644
 --- a/crates/zakuro-core/examples/boot.rs
 +++ b/crates/zakuro-core/examples/boot.rs
 @@ -6,6 +6,9 @@ use zakuro_core::services::hid::{InputState, PadState};
@@ -70,7 +70,7 @@ index 2dba0a4..2ad49db 100644
      // Cranelift's JIT logs each shader it compiles in full at info
      env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,cranelift_jit=warn")).init();
  
-@@ -79,6 +82,38 @@ fn main() {
+@@ -79,6 +82,44 @@ fn main() {
          system.enable_profiler();
      }
  
@@ -101,6 +101,12 @@ index 2dba0a4..2ad49db 100644
 +        }
 +    }
 +    // ZAKURO_FREECAM=1 frees its camera, 2 keeps it behind Mario
++    // ZAKURO_BOSS=1 from above in a boss's room, 2 the game's own there
++    system.freecam.boss = match std::env::var("ZAKURO_BOSS").as_deref() {
++        Ok("1") => zakuro_core::freecam::Boss::Above,
++        Ok("2") => zakuro_core::freecam::Boss::Own,
++        _ => zakuro_core::freecam::Boss::Same,
++    };
 +    system.freecam.mode = match std::env::var("ZAKURO_FREECAM").as_deref() {
 +        Ok("1") => zakuro_core::freecam::Mode::Free,
 +        Ok("2") => zakuro_core::freecam::Mode::Behind,
@@ -109,7 +115,7 @@ index 2dba0a4..2ad49db 100644
      // ZAKURO_ENHANCE="60 FPS" turns on the game's enhancements by name (comma separated)
      // ZAKURO_ENHANCE_OFF_AT=frame turns them all off there, like a player would in the cheats window
      let enhance = std::env::var("ZAKURO_ENHANCE").unwrap_or_default();
-@@ -145,6 +180,17 @@ fn main() {
+@@ -145,6 +186,17 @@ fn main() {
      let mut frame_times = Vec::with_capacity(frames as usize);
      let mut outcome = FrameOutcome::Completed;
      let mut executed = 0u64;
@@ -127,7 +133,7 @@ index 2dba0a4..2ad49db 100644
      // refreshes that showed an in between picture, for frame interpolation
      let mut betweens = 0u64;
  
-@@ -157,6 +203,7 @@ fn main() {
+@@ -157,6 +209,7 @@ fn main() {
  
      // scripted way to reach a given screen reproducibly
      // ZAKURO_INPUT=`300:A,420:DOWN+A` holds each listed button from that frame for a few frames, `500:@160x180` touches the bottom screen
@@ -135,7 +141,7 @@ index 2dba0a4..2ad49db 100644
      let script = std::env::var("ZAKURO_INPUT")
          .map(|spec| parse_input_script(&spec))
          .unwrap_or_default();
-@@ -176,6 +223,14 @@ fn main() {
+@@ -176,6 +229,14 @@ fn main() {
      let wav = std::env::var("ZAKURO_WAV").ok();
      let mut audio: Vec<[i16; 2]> = Vec::new();
  
@@ -150,7 +156,7 @@ index 2dba0a4..2ad49db 100644
      // reads both screens after every frame like a window showing them does, to time a run like one
      // ZAKURO_PRESENT=1, or ZAKURO_PRESENT=direct for a presenter sharing the renderer's device
      let present = std::env::var("ZAKURO_PRESENT").is_ok();
-@@ -216,6 +271,11 @@ fn main() {
+@@ -216,6 +277,11 @@ fn main() {
      });
      let mut frame = first;
      while frame < frames {
@@ -162,7 +168,7 @@ index 2dba0a4..2ad49db 100644
          if enhance_off_at == Some(frame) {
              for cheat in system.cheats.iter_mut().filter(|cheat| cheat.builtin && cheat.enabled) {
                  cheat.enabled = false;
-@@ -269,11 +329,15 @@ fn main() {
+@@ -269,11 +335,15 @@ fn main() {
          if let Some(replay) = &mut replay {
              system.set_input(replay.input(frame));
          } else if !script.is_empty() && !mashing {
@@ -180,7 +186,7 @@ index 2dba0a4..2ad49db 100644
              system.set_input(InputState {
                  buttons,
                  touch,
-@@ -313,6 +377,82 @@ fn main() {
+@@ -313,6 +383,82 @@ fn main() {
          let faults = system.memory.fault_summary().len();
          outcome = system.run_frame();
          executed = frame + 1;
@@ -263,7 +269,7 @@ index 2dba0a4..2ad49db 100644
          betweens += system.shows_between() as u64;
          // which frame touched a new unmapped page
          if system.memory.fault_summary().len() != faults {
-@@ -332,6 +472,27 @@ fn main() {
+@@ -332,6 +478,27 @@ fn main() {
          frame_times.push(frame_start.elapsed());
          // taken each frame like the app does, otherwise piled up samples cost every audio frame a move of the whole queue
          let sound = system.take_audio();
@@ -293,7 +299,7 @@ index 2dba0a4..2ad49db 100644
          }
 diff --git a/crates/zakuro-core/src/backstage.rs b/crates/zakuro-core/src/backstage.rs
 new file mode 100644
-index 0000000..9d58d50
+index 0000000..82c41e5
 --- /dev/null
 +++ b/crates/zakuro-core/src/backstage.rs
 @@ -0,0 +1,439 @@
@@ -507,7 +513,7 @@ index 0000000..9d58d50
 +const SUITS: [(u32, &str); 7] = [(0, "Super"), (1, "Small"), (2, "Fire"), (3, "Tanooki"), (4, "Boomerang"), (5, "Statue"), (6, "Invincible")];
 +/// from his speed block to that, and the game's function that dresses him
 +const FIGURE: u32 = 0x9C;
-+const DRESS: u32 = 0x0018_270C;
++pub(crate) const DRESS: u32 = 0x0018_270C;
 +
 +/// why nothing can be done here, if so
 +fn closed(system: &mut System) -> bool {
@@ -1297,10 +1303,10 @@ index 0000000..1c83cb2
 +}
 diff --git a/crates/zakuro-core/src/freecam.rs b/crates/zakuro-core/src/freecam.rs
 new file mode 100644
-index 0000000..9c95e80
+index 0000000..0c76e33
 --- /dev/null
 +++ b/crates/zakuro-core/src/freecam.rs
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,501 @@
 +//! A free camera for Super Mario 3D Land (European build), like Odyssey's: the right stick turns it around Mario. An option,
 +//! off by default. Every camera of the game is an object saying where it stands and what it looks at, worked out by its own
 +//! `calc`. While this is on, the current one's table of functions is a copy whose `calc` is the game's empty one, and position
@@ -1330,6 +1336,21 @@ index 0000000..9c95e80
 +const TILT_HIGH: f32 = 1.15;
 +const NEAR: f32 = 750.0;
 +const FAR: f32 = 1300.0;
++/// with a boss in the room, and over it
++const FAR_FIGHT: f32 = 1800.0;
++const FIGHT_TILT: (f32, f32) = (0.45, 0.75);
++const ABOVE: f32 = 1.12;
++/// how far to the side it can go there, the room looks whole that far
++const SIDEWAYS: f32 = 0.6;
++/// nothing moves Mario this far in a frame but the game itself, to another place
++const JUMPED: f32 = 2000.0;
++/// how far up or down he gets from the middle of the picture
++const LAG: f32 = 420.0;
++/// what a camera sees from top to bottom, in degrees: most of them 45, some in the clouds 10. In the camera, where that is
++const ANGLE: u32 = 0x3C;
++const USUAL: f32 = 45.0;
++/// ten seconds: narrow paths of clouds are run along sideways, a camera turning behind him would lead him off them
++const SETTLE: u32 = 600;
 +/// how far things stay there while it's on, the game's own cameras show 2000
 +const SIGHT: f32 = 20000.0;
 +/// how far in front of a wall it stands
@@ -1352,9 +1373,24 @@ index 0000000..9c95e80
 +    Behind,
 +}
 +
++/// the camera where a boss is fought
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
++pub enum Boss {
++    /// like everywhere else, but as far away as the game's own
++    #[default]
++    Same,
++    /// from high up, so all around Mario is in the picture
++    Above,
++    /// the game's own
++    Own,
++}
++
 +#[derive(Debug, Clone, Default)]
 +pub struct FreeCamera {
 +    pub mode: Mode,
++    pub boss: Boss,
++    /// how far it should be, it gets there gently
++    wide: f32,
 +    /// the copied table's place, to the game
 +    pub(crate) room: u32,
 +    /// the camera taken over and its own table
@@ -1370,11 +1406,21 @@ index 0000000..9c95e80
 +    turning: [f32; 2],
 +    /// what it looks at
 +    target: [f32; 3],
++    /// a boss is in the picture
++    fight: bool,
++    /// the side his room is open to
++    front: Option<f32>,
 +    /// frames since the stick was touched
 +    rest: u32,
 +    seen: String,
 +    /// frames a camera for playing has been there
 +    waited: u32,
++    /// where Mario was a frame ago
++    mario: Option<[f32; 3]>,
++    /// the game put him somewhere else: that many steps on the ground until it swings behind him again, or a touch of the stick
++    settling: u32,
++    /// how much further off it stands, for a camera that sees a narrower angle
++    lens: f32,
 +    walls: Walls,
 +    /// how much of its distance walls leave it, eased
 +    room_left: Option<f32>,
@@ -1404,8 +1450,7 @@ index 0000000..9c95e80
 +        if !TABLES.contains(&table) {
 +            return None;
 +        }
-+        let name = system.memory.read32(camera + 4);
-+        let name = if mapped(system, name & !3) { system.memory.read_cstring(name, 64) } else { String::new() };
++        let name = named(system, camera);
 +        let calc = system.memory.read32(table + 4 * CALC);
 +        if !playing(&name) || system.memory.read32(table + 4 * (FUNCTIONS - 1)) >> 20 == 0 || calc == EMPTY {
 +            return None;
@@ -1489,6 +1534,16 @@ index 0000000..9c95e80
 +    matches!(name, "Parallel" | "RailTower" | "ParallelVersus" | "ParallelTarget" | "TowerTarget" | "Follow")
 +}
 +
++/// the ones that also keep somebody else in the picture
++fn fighting(name: &str) -> bool {
++    matches!(name, "ParallelVersus" | "ParallelTarget" | "TowerTarget")
++}
++
++fn named(system: &mut System, camera: u32) -> String {
++    let name = system.memory.read32(camera + 4);
++    if mapped(system, name & !3) { system.memory.read_cstring(name, 64) } else { String::new() }
++}
++
 +fn give_back(system: &mut System, state: &mut FreeCamera) {
 +    if let Some((camera, table)) = state.taken.take() {
 +        if mapped(system, camera) && system.memory.read32(camera) == state.room {
@@ -1506,7 +1561,7 @@ index 0000000..9c95e80
 +
 +/// after a saved state: a camera taken over in it is the game's again, and taken over anew from where it stands if wanted
 +pub(crate) fn loaded(system: &mut System, room: u32, taken: Option<(u32, u32)>) {
-+    let mut state = FreeCamera { mode: system.freecam.mode, room, taken, sees_far: true, ..Default::default() };
++    let mut state = FreeCamera { mode: system.freecam.mode, boss: system.freecam.boss, room, taken, sees_far: true, ..Default::default() };
 +    give_back(system, &mut state);
 +    system.freecam = state;
 +}
@@ -1532,13 +1587,19 @@ index 0000000..9c95e80
 +
 +/// once a frame, after the game's own
 +pub fn run(system: &mut System) {
-+    let far = system.freecam.taken.filter(|_| system.freecam.mode != Mode::Off).map(|_| SIGHT);
++    let fight = system.freecam.boss != Boss::Same && odyssey::actor(system).and_then(|actor| current(system, actor)).is_some_and(|camera| fighting(&named(system, camera)));
++    let mode = match system.freecam.boss {
++        Boss::Above if fight => if system.freecam.mode == Mode::Off { Mode::Free } else { system.freecam.mode },
++        Boss::Own if fight => Mode::Off,
++        _ => system.freecam.mode,
++    };
++    let far = system.freecam.taken.filter(|_| mode != Mode::Off).map(|_| SIGHT);
 +    if far.is_some() || system.freecam.sees_far {
 +        clip::run(system, far);
 +        system.freecam.sees_far = far.is_some();
 +    }
-+    let lifts = system.freecam.mode == Mode::Off && system.odyssey.enabled;
-+    if system.freecam.mode == Mode::Off && !lifts && system.freecam.taken.is_none() {
++    let lifts = mode == Mode::Off && system.odyssey.enabled;
++    if mode == Mode::Off && !lifts && system.freecam.taken.is_none() {
 +        return;
 +    }
 +    let mut state = std::mem::take(&mut system.freecam);
@@ -1553,12 +1614,12 @@ index 0000000..9c95e80
 +        system.freecam = state;
 +        return;
 +    }
-+    if state.mode == Mode::Off || follow(system, &mut state).is_none() {
++    if mode == Mode::Off || follow(system, &mut state).is_none() {
 +        give_back(system, &mut state);
 +    }
 +    // the next level starts from its own view
-+    if state.mode == Mode::Off || odyssey::actor(system).is_none() {
-+        state = FreeCamera { mode: state.mode, room: state.room, seen: state.seen, sees_far: state.sees_far, ..Default::default() };
++    if mode == Mode::Off || odyssey::actor(system).is_none() {
++        state = FreeCamera { mode: state.mode, boss: state.boss, room: state.room, seen: state.seen, sees_far: state.sees_far, ..Default::default() };
 +    }
 +    system.freecam = state;
 +}
@@ -1573,7 +1634,7 @@ index 0000000..9c95e80
 +        let (sin, cos) = self.yaw.sin_cos();
 +        let (high, flat) = tilt.min(TILT_HIGH + 0.2).sin_cos();
 +        // lower down it comes nearer, like Odyssey's
-+        let distance = self.distance * (1.0 + (tilt - 0.35).clamp(-0.5, 0.5) * 0.4);
++        let distance = self.distance * self.lens.max(0.5) * (1.0 + (tilt - 0.35).clamp(-0.5, 0.5) * 0.4);
 +        let mut away = [sin * flat * distance, high * distance, cos * flat * distance];
 +        // not under the floor Mario stands on: it comes in along the ground instead
 +        let floor = 45.0 - LOOK_AT;
@@ -1587,6 +1648,10 @@ index 0000000..9c95e80
 +
 +    /// how much of that way is free, w/ some room to its sides too
 +    fn room(&mut self, system: &mut System, collider: u32, away: [f32; 3]) -> f32 {
++        // the rooms of the bosses are made to be looked into through their walls
++        if self.fight {
++            return 1.0;
++        }
 +        let long = length(away);
 +        let (sin, cos) = self.yaw.sin_cos();
 +        let mut free = 1.0f32;
@@ -1601,6 +1666,13 @@ index 0000000..9c95e80
 +fn follow(system: &mut System, state: &mut FreeCamera) -> Option<()> {
 +    let actor = odyssey::actor(system)?;
 +    let (block, ground, _) = odyssey::player(system)?;
++    // put somewhere far away at once (a launch into the clouds, a box w/ a room in it): the level has a view of its own there,
++    // the one that shows where to go. It starts from that
++    let mario = read(system, block);
++    if state.mario.replace(mario).is_some_and(|was| (0..3).any(|i| (was[i] - mario[i]).abs() > JUMPED)) {
++        give_back(system, state);
++        (state.distance, state.waited, state.lifted, state.room_left, state.settling) = (0.0, 0, 0.0, None, SETTLE);
++    }
 +    let camera = current(system, actor)?;
 +    let mut table = system.memory.read32(camera);
 +    if state.taken.is_none_or(|(taken, _)| taken != camera) {
@@ -1608,8 +1680,7 @@ index 0000000..9c95e80
 +        if !TABLES.contains(&table) {
 +            return None;
 +        }
-+        let name = system.memory.read32(camera + 4);
-+        let name = if mapped(system, name & !3) { system.memory.read_cstring(name, 64) } else { String::new() };
++        let name = named(system, camera);
 +        if name != state.seen {
 +            log::info!("free camera: {name:?}, a {table:06X}");
 +            state.seen.clone_from(&name);
@@ -1621,6 +1692,11 @@ index 0000000..9c95e80
 +        // the first one needs a moment to know where it stands
 +        state.waited += 1;
 +        if state.distance == 0.0 && state.waited < 20 {
++            return None;
++        }
++        // and one for a fight goes to its place after the boss has shown itself
++        let fight = fighting(&name);
++        if fight && state.waited < 45 {
 +            return None;
 +        }
 +        copy(system, state, table)?;
@@ -1635,17 +1711,31 @@ index 0000000..9c95e80
 +        if state.distance == 0.0 {
 +            state.yaw = away[0].atan2(away[2]);
 +            state.tilt = away[1].atan2(flat).clamp(TILT_LOW, TILT_HIGH);
-+            state.distance = long.clamp(NEAR, FAR);
++            state.distance = long.clamp(if state.settling > 0 { FAR } else { NEAR }, FAR);
 +            state.target = to;
 +        }
++        // back from a fight it comes nearer again
++        state.fight = fight;
++        state.front = (name == "ParallelTarget").then(|| away[0].atan2(away[2]));
++        state.wide = if fight { FAR_FIGHT } else { state.distance.min(FAR) };
++        if fight {
++            state.tilt = if state.boss == Boss::Above { ABOVE } else { state.tilt.clamp(FIGHT_TILT.0, FIGHT_TILT.1) };
++        }
++        log::debug!("free camera: {name} {long:.0} away, tilt {:.2}, fight {fight}", state.tilt);
 +        system.memory.write32(camera, state.room);
 +        state.taken = Some((camera, table));
 +    } else {
 +        table = state.taken?.1;
++        state.waited = state.waited.saturating_add(1);
 +    }
 +    let _ = table;
++    let angle = system.memory.read32(camera + ANGLE);
++    let angle = if mapped(system, angle) { f32::from_bits(system.memory.read32(angle)) } else { USUAL };
++    if state.waited % 60 == 0 {
++        log::trace!("free camera: sees {angle} degrees, {:.0} away", state.distance * state.lens);
++    }
++    state.lens = if (5.0..=90.0).contains(&angle) { (USUAL.to_radians() / 2.0).tan() / (angle.to_radians() / 2.0).tan() } else { 1.0 };
 +    let input = system.services.hid.input;
-+    let mario = read(system, block);
 +    let speed = read(system, block + 0x24);
 +    let grounded = system.memory.read8(ground) == 1;
 +    // a stick at rest is never quite still; pushed further it turns more than twice as fast
@@ -1655,10 +1745,20 @@ index 0000000..9c95e80
 +        *turning += (goal - *turning) * 0.25;
 +    }
 +    state.rest = if push == [0.0; 2] { state.rest.saturating_add(1) } else { 0 };
++    if push != [0.0; 2] {
++        state.settling = 0;
++    } else if grounded {
++        state.settling = state.settling.saturating_sub(1);
++    }
 +    state.yaw += state.turning[0];
++    if let Some(front) = state.front {
++        let off = between(front, state.yaw);
++        state.yaw += (off.clamp(-SIDEWAYS, SIDEWAYS) - off) * 0.3;
++    }
 +    state.tilt = (state.tilt + state.turning[1]).clamp(TILT_LOW, TILT_HIGH);
++    state.distance += (state.wide - state.distance) * 0.05;
 +    let running = speed[0].hypot(speed[2]);
-+    if state.mode == Mode::Behind && state.rest > 30 && running > 4.0 {
++    if state.mode == Mode::Behind && !state.fight && state.settling == 0 && state.rest > 30 && running > 4.0 {
 +        // behind his back, slower the more he runs toward the camera: that way is how one looks back
 +        let behind = (-speed[0]).atan2(-speed[2]);
 +        let off = between(state.yaw, behind);
@@ -1677,6 +1777,8 @@ index 0000000..9c95e80
 +    let up = goal[1] - state.target[1];
 +    let pace = if grounded { 0.12 } else if up < 0.0 || up > 250.0 { 0.1 } else { 0.02 };
 +    state.target[1] += up * pace;
++    // shot up into the sky he would leave the picture
++    state.target[1] = state.target[1].clamp(goal[1] - LAG, goal[1] + LAG);
 +    let player = system.memory.read32(actor + 0x74);
 +    let collider = system.memory.read32(player + 8);
 +    // no room behind him: it goes up over him until there is, as far as needed, and slowly down again
@@ -1699,11 +1801,106 @@ index 0000000..9c95e80
 +    let left = state.room_left.unwrap_or(goal);
 +    let left = left + (goal - left) * if goal < left { 0.35 } else { 0.06 };
 +    state.room_left = Some(left);
-+    let from: [f32; 3] = std::array::from_fn(|i| state.target[i] + away[i] * left);
++    let target = state.target;
++    let from: [f32; 3] = std::array::from_fn(|i| target[i] + away[i] * left);
 +    write(system, camera + 0x14, from);
-+    write(system, camera + 0x20, state.target);
++    write(system, camera + 0x20, target);
 +    write(system, camera + 0x2C, [0.0, 1.0, 0.0]);
 +    Some(())
++}
+diff --git a/crates/zakuro-core/src/hits.rs b/crates/zakuro-core/src/hits.rs
+new file mode 100644
+index 0000000..e501f7e
+--- /dev/null
++++ b/crates/zakuro-core/src/hits.rs
+@@ -0,0 +1,88 @@
++//! When Super Mario 3D Land (European build) hurts Mario. The player has an object for that whose first function plays the
++//! sound, takes the power-up or marks him dead. Its table of functions is a copy here w/ one of ours in place of that,
++//! which only counts: the rest is done like in Odyssey, w/o the game standing still.
++use crate::System;
++use crate::odyssey::pointer;
++use zakuro_cpu::Bus;
++
++/// in the player, the object, and its own table of functions: being hurt, his voice, and one nobody needs here
++const OBJECT: u32 = 0x50;
++const TABLE: u32 = 0x003C_D9A8;
++const HURT: u32 = 0x0018_2360;
++/// in the page handed over: the table, the count, who called, where to go on, the code
++const AT: u32 = 0xE00;
++const COUNT: u32 = AT + 0x10;
++const CODE: u32 = AT + 0x20;
++/// counts, keeps the caller, goes on to where the word after says: the last one, which just returns
++const FRONT: [u32; 9] = [0xE59F_C014, 0xE59C_3000, 0xE283_3001, 0xE58C_3000, 0xE58C_E004, 0xE59C_2008, 0xE12F_FF12, 0, 0xE12F_FF1E];
++
++/// the object's mark for "he dies of it", and what he has on after a hit by what he had on
++const DEAD: u32 = 0x10;
++const NEXT: u32 = 0x0042_4A1C;
++
++#[derive(Debug, Clone, Default)]
++pub struct Hits {
++    /// how many there were so far, unknown at first
++    count: Option<u32>,
++}
++
++impl Hits {
++    /// once a step: was he hurt since? The game doesn't do anything about it by itself then
++    pub fn step(&mut self, system: &mut System, page: u32, player: u32) -> bool {
++        let Some(object) = pointer(system, player + OBJECT) else { return false };
++        if page == 0 || system.memory.read32(HURT) != 0xE92D_4030 {
++            return false;
++        }
++        let mut table = system.memory.read32(object);
++        if table != TABLE && table != page + AT {
++            // one of ours from before, in another page: a saved state's
++            if system.memory.mapping_at(table + CODE - AT).is_none() || system.memory.read32(table + CODE - AT) != FRONT[0] {
++                return false;
++            }
++            table = TABLE;
++        }
++        if table == TABLE {
++            for i in 0..3 {
++                let function = system.memory.read32(TABLE + 4 * i);
++                system.memory.write32(page + AT + 4 * i, function);
++            }
++            for (i, word) in FRONT.into_iter().enumerate() {
++                system.memory.write32(page + CODE + 4 * i as u32, if word == 0 { page + COUNT } else { word });
++            }
++            system.memory.write32(page + COUNT, 0);
++            system.memory.write32(page + COUNT + 8, page + CODE + 32);
++            system.memory.write32(page + AT, page + CODE);
++            system.memory.write32(object, page + AT);
++            self.count = Some(0);
++        }
++        let count = system.memory.read32(page + COUNT);
++        let hurt = self.count.replace(count).is_some_and(|before| before != count);
++        if hurt {
++            log::debug!("odyssey: hurt, from {:06X}", system.memory.read32(page + COUNT + 4));
++        }
++        hurt
++    }
++
++    /// the game's own again
++    pub fn off(&mut self, system: &mut System, page: u32, player: u32) {
++        self.count = None;
++        if let Some(object) = pointer(system, player + OBJECT).filter(|_| page != 0) {
++            if system.memory.read32(object) == page + AT {
++                system.memory.write32(object, TABLE);
++            }
++        }
++    }
++}
++
++/// he dies, like the game does it
++pub fn die(system: &mut System, player: u32) {
++    if let Some(object) = pointer(system, player + OBJECT) {
++        system.memory.write8(object + DEAD, 1);
++    }
++}
++
++/// what he has on after a hit
++pub fn next(system: &mut System, figure: u32) -> u32 {
++    let next = if figure < 8 { system.memory.read32(NEXT + 4 * figure) } else { 0 };
++    if next < 8 { next } else { 0 }
 +}
 diff --git a/crates/zakuro-core/src/ledge.rs b/crates/zakuro-core/src/ledge.rs
 new file mode 100644
@@ -2292,15 +2489,16 @@ index 0000000..68fdb4e
 +    }
 +}
 diff --git a/crates/zakuro-core/src/lib.rs b/crates/zakuro-core/src/lib.rs
-index 5f4504b..59bde3d 100644
+index 5f4504b..b8d6fed 100644
 --- a/crates/zakuro-core/src/lib.rs
 +++ b/crates/zakuro-core/src/lib.rs
-@@ -13,10 +13,27 @@ pub mod loader;
+@@ -13,10 +13,28 @@ pub mod loader;
  pub mod memory;
  pub mod microphone;
  pub mod mods;
 +pub mod cappy;
 +pub mod freecam;
++mod hits;
 +mod walls;
 +mod clip;
 +mod ledge;
@@ -2323,7 +2521,7 @@ index 5f4504b..59bde3d 100644
  pub mod state;
  
  use std::collections::{BTreeMap, BTreeSet};
-@@ -54,6 +71,8 @@ pub struct Config {
+@@ -54,6 +72,8 @@ pub struct Config {
      pub hardware_renderer: bool,
      /// swap the title's textures for the texture pack in its mods folder, needs the host GPU
      pub texture_packs: bool,
@@ -2332,7 +2530,7 @@ index 5f4504b..59bde3d 100644
      /// the title's update CIA, whose code and data it runs
      pub update: Option<std::path::PathBuf>,
      /// the title's DLC CIAs
-@@ -95,6 +114,7 @@ impl Default for Config {
+@@ -95,6 +115,7 @@ impl Default for Config {
              data_dir: None,
              hardware_renderer: false,
              texture_packs: true,
@@ -2340,7 +2538,7 @@ index 5f4504b..59bde3d 100644
              update: None,
              dlc: Vec::new(),
              enhancements: std::collections::BTreeMap::new(),
-@@ -152,6 +172,17 @@ pub struct System {
+@@ -152,6 +173,17 @@ pub struct System {
      pub dlc: Vec<zakuro_fs::Dlc>,
      /// the title's cheats, from its file in the data folder
      pub cheats: Vec<cheats::Cheat>,
@@ -2358,7 +2556,7 @@ index 5f4504b..59bde3d 100644
      pub config: Config,
  
      pub exited: bool,
-@@ -257,6 +288,12 @@ impl System {
+@@ -257,6 +289,12 @@ impl System {
              title: None,
              dlc: Vec::new(),
              cheats: Vec::new(),
@@ -2371,7 +2569,7 @@ index 5f4504b..59bde3d 100644
              config,
              exited: false,
              broke: false,
-@@ -329,6 +366,8 @@ impl System {
+@@ -329,6 +367,8 @@ impl System {
          self.idle_interrupted(false);
          services::hid::update(self, input);
          cheats::run(self);
@@ -2380,7 +2578,7 @@ index 5f4504b..59bde3d 100644
          // run up to the boundary step() would end the frame at and end it here once,
          // not again when the next frame's first step sees it passed
          let deadline = self.next_frame_boundary;
-@@ -344,6 +383,51 @@ impl System {
+@@ -344,6 +384,51 @@ impl System {
          FrameOutcome::Completed
      }
  
@@ -2432,7 +2630,7 @@ index 5f4504b..59bde3d 100644
      /// moves the machine one instr forward, doing any due scheduling first
      pub fn step(&mut self, deadline: Option<u64>) -> StepOutcome {
          if self.exited {
-@@ -1030,7 +1114,9 @@ impl System {
+@@ -1030,7 +1115,9 @@ impl System {
  
      /// stereo samples played since the last call, at AUDIO_SAMPLE_RATE
      pub fn take_audio(&mut self) -> Vec<[i16; 2]> {
@@ -2476,10 +2674,10 @@ index a5c9eaf..020db73 100644
      }
 diff --git a/crates/zakuro-core/src/odyssey.rs b/crates/zakuro-core/src/odyssey.rs
 new file mode 100644
-index 0000000..97c0ae8
+index 0000000..93fbf38
 --- /dev/null
 +++ b/crates/zakuro-core/src/odyssey.rs
-@@ -0,0 +1,2532 @@
+@@ -0,0 +1,2917 @@
 +//! Odyssey-style movement for Super Mario 3D Land (European build), an option that is off by default.
 +//! The game keeps Mario's position, direction and speed in one block, stepped 30 times a second. After a frame in which it
 +//! stepped, this changes the speed it left there. Nothing in the game's code changes, so turning it off is immediate.
@@ -2500,6 +2698,8 @@ index 0000000..97c0ae8
 +const FIRST_JUMP: Leap = Leap { rise: 34.0, gravity: 6.0, speed: 0.0, top: 28.0, hold: 4 };
 +const FIRST_RISE: f32 = 39.0;
 +const SECOND_JUMP: Leap = Leap { rise: 42.0, gravity: 6.0, speed: 0.0, top: 28.0, hold: 4 };
++/// how far the stick has to go before the game lets him walk
++const LEAST: f32 = 0.42;
 +/// Odyssey's slowest and fastest run, what it gains a step on the way up (22 over 20 steps) and loses on the way down
 +const RUN_MIN: f32 = 6.0;
 +const RUN_MAX: f32 = 28.0;
@@ -2677,6 +2877,14 @@ index 0000000..97c0ae8
 +const EARLY: u32 = 8;
 +const CROUCH: PadState = PadState::L.union(PadState::R).union(PadState::ZL).union(PadState::ZR);
 +/// steps after turning back on the run in which a jump is a side flip
++/// a hit throws him up and back, 12 and 2 a frame there w/ a gravity of 0.95; lying there he can get up after 45 of its frames
++const HURT_RISE: f32 = 24.0;
++const HURT_GRAVITY: f32 = 3.8;
++const HURT_BACK: f32 = 4.0;
++/// further than this in one step nobody jumps
++const FLUNG: f32 = 2000.0;
++const HURT_STEPS: u32 = 22;
++const HURT_LAND: u32 = 39;
 +const FLIP_STEPS: u32 = 10;
 +/// off again after turning back: the speed he starts with, what he gains a step, and for how long
 +const TURN_RUN: f32 = 14.0;
@@ -2760,6 +2968,18 @@ index 0000000..97c0ae8
 +    flying: u32,
 +}
 +
++/// thrown back by a hit
++#[derive(Debug, Clone, Copy)]
++struct Hurt {
++    steps: u32,
++    rise: f32,
++    front: (f32, f32),
++    down: bool,
++    swims: bool,
++    /// who did it
++    by: Option<u32>,
++}
++
 +/// the leap that starts when the game goes from one move to another, both by the names of their animations
 +fn leap(from: &str, to: &str) -> Option<Leap> {
 +    match to {
@@ -2837,7 +3057,7 @@ index 0000000..97c0ae8
 +    dive: bool,
 +    /// steps left of a spin, and how far the stick has gone round so far (its angle a frame ago, the turn, frames since it moved)
 +    spin: u32,
-+    stick: Option<(f32, f32, u32)>,
++    stick: Vec<(f32, f32)>,
 +    drill: bool,
 +    /// steps left in which a jump out of its landing goes as high as one at full speed
 +    drilled: u32,
@@ -2873,6 +3093,17 @@ index 0000000..97c0ae8
 +    since_press: u32,
 +    /// frames left in which a throw asked for with Cappy still out counts, and steps left to roll out of a pound
 +    wanted: u32,
++    /// steps in the air as a ball w/o crouch held
++    balled: u32,
++    /// the hits he takes, and what one does to him: the steps so far, how fast he rises, and whether he's down again
++    hits: crate::hits::Hits,
++    hurt: Option<Hurt>,
++    /// who did it feels nothing meanwhile: his sensors, each with its owner
++    passed: Vec<(u32, u32)>,
++    /// the game shot him somewhere far away (into the clouds) and brings him down onto the ground there by itself
++    flung: bool,
++    /// steps until the next thing he does when he just stands there
++    rest: f32,
 +    pounded: u32,
 +    /// frames since a button or a touch that can pause the game
 +    since_menu: u32,
@@ -2942,8 +3173,23 @@ index 0000000..97c0ae8
 +        throws | if self.enabled && self.pipes.crouch() { PadState::L } else { PadState::empty() }
 +    }
 +
++    /// the stick as the game gets it: 3D Land stands still until it's more than a third of the way, Odyssey walks slowly
++    pub fn pushed(&self, x: f32, y: f32) -> (f32, f32) {
++        let push = x.hypot(y);
++        if self.enabled && self.idle < 4 && self.reels() {
++            return (0.0, 0.0);
++        }
++        if !self.enabled || self.real.is_none() || self.idle >= 4 || !(0.15..LEAST).contains(&push) {
++            return (x, y);
++        }
++        (x / push * LEAST, y / push * LEAST)
++    }
++
 +    /// up and down on the D-pad aim Cappy in a level, the game would switch its 3D view with them; menus still get them
 +    pub fn hidden(&self, down: PadState) -> PadState {
++        if self.enabled && self.idle < 4 && self.reels() {
++            return down - (PadState::START | PadState::SELECT);
++        }
 +        let aims = if self.enabled && self.idle < 4 { PadState::UP | PadState::DOWN } else { PadState::empty() };
 +        // throwing and jumping at once in a roll only throws
 +        let cancels = self.name == "Rolling" && self.extras.cappy && down.intersects(PadState::Y | PadState::X);
@@ -2951,6 +3197,11 @@ index 0000000..97c0ae8
 +        let throws = if self.enabled && self.late > 0 { PadState::Y | PadState::X } else if self.enabled && self.suited && self.cap.is_none() && self.idle < 4 { PadState::X } else { PadState::empty() };
 +        let crouch = if self.enabled && self.veil && self.idle < 4 { CROUCH } else { PadState::empty() };
 +        aims | jumps | throws | crouch | if self.hangs() { crate::ledge::HIDDEN } else { PadState::empty() }
++    }
++
++    /// a hit threw him: nothing he can do until he may get up
++    fn reels(&self) -> bool {
++        self.hurt.is_some_and(|hurt| !hurt.down || hurt.steps < HURT_STEPS)
 +    }
 +
 +    /// turning back out of a run he comes to a stop first, the game would stop him dead
@@ -3061,7 +3312,15 @@ index 0000000..97c0ae8
 +}
 +
 +/// the game's animations and what they're called in Odyssey
-+const REAL: [(&str, &str, Long); 82] = [
++const REAL: [(&str, &str, Long); 90] = [
++    ("DokanPlayerOut", "DokanOut", Long::Own),
++    ("DokanPlayerOutSide", "DokanSideOut", Long::Own),
++    ("WaitBattle", "BattleWait", Long::Odyssey),
++    ("RunEnd", "Brake", Long::Own),
++    ("JumpNote", "JumpObjectReaction", Long::Odyssey),
++    ("JumpTrampolineHigh", "JumpObjectReaction", Long::Odyssey),
++    ("JumpTrampolineLow", "JumpObjectReaction", Long::Odyssey),
++    ("LandBack", "Land", Long::Own),
 +    ("LuigiWait", "Wait", Long::Own),
 +    ("LuigiRun", "Run", Long::Own),
 +    ("LuigiDash", "Run", Long::Own),
@@ -3146,12 +3405,27 @@ index 0000000..97c0ae8
 +    ("RollingShort", "Rolling", Long::Rounds(2.0)),
 +];
 +
++/// what he does when he's left standing, one after the other, and how many times each before the next
++const RESTS: [(&str, f32); 6] = [("Relax", 1.0), ("Relaxed", 1.0), ("Nod", 1.0), ("Nodding", 3.0), ("Doze", 1.0), ("Dozing", f32::MAX)];
++/// steps until he begins with that
++const RESTLESS: u32 = 300;
++/// steps a ball in the air takes to open once crouch is let go (5 frames in Odyssey, UnRollFrame)
++const UNBALL: u32 = 3;
 +/// steps after landing out of a spin's pound in which a jump goes higher
 +const DRILL_STEPS: u32 = 10;
 +/// steps on the ground after which the next long jump is a first one again
 +const BROAD_STEPS: u32 = 8;
 +/// the clips here that have a real one
-+const SHOWN: [(&str, &str, bool); 38] = [
++const SHOWN: [(&str, &str, bool); 47] = [
++    ("Relax", "WaitRelaxStart", false),
++    ("Relaxed", "WaitRelax", false),
++    ("Nod", "SnoozeStart", false),
++    ("Nodding", "Snooze", true),
++    ("Doze", "SleepStart", false),
++    ("Dozing", "Sleep", true),
++    ("Damage", "DamageDown", false),
++    ("DamageLand", "DamageLand", false),
++    ("DamageSwim", "DamageSwim", false),
 +    ("Broad2", "JumpBroad2", false),
 +    ("Broad3", "JumpBroad3", false),
 +    ("BounceAir", "Jump", false),
@@ -3191,6 +3465,27 @@ index 0000000..97c0ae8
 +    ("Flip", "Jump3", false),
 +    ("Bounce", "JumpCapLeapFrog", false),
 +];
++
++/// left alone he stretches, sits down and falls asleep
++fn rest(system: &mut System, state: &mut Odyssey, _block: u32, name: u32, busy: bool) {
++    let now = RESTS.iter().position(|(own, _)| *own == state.shown);
++    let left = state.real.is_some() && !busy && !pushed(system) && state.cap.is_none() && state.hurt.is_none() && called(system, name) == "Wait" && (state.shown.is_empty() || now.is_some());
++    if !left {
++        state.rest = RESTLESS as f32;
++        if now.is_some() {
++            show(system, state, "");
++        }
++        return;
++    }
++    state.rest -= 1.0;
++    if state.rest > 0.0 {
++        return;
++    }
++    let next = now.map_or(0, |now| now + 1);
++    let Some((name, times)) = RESTS.get(next) else { return };
++    state.rest = state.clips.iter().find(|clip| clip.name == *name).map_or(f32::MAX, |clip| clip.frames * times);
++    show(system, state, name);
++}
 +
 +/// Odyssey's own animations in place of the game's, in every model the player can change into
 +fn real(system: &mut System, state: &mut Odyssey, animator: u32) {
@@ -3274,6 +3569,33 @@ index 0000000..97c0ae8
 +    log::trace!("odyssey: feet {frame:.1} of {long}, {by:.2} a step, {mine:.2} at {speed:.1}, {moved} counters");
 +}
 +
++/// how much of the walk, the run and the dash Odyssey shows at a speed (PlayerConst: borders 8 and 15, soft over 2 and 1)
++fn mix(speed: f32) -> [f32; 3] {
++    let speed = speed / 2.0;
++    let run = ((speed - 8.0) / 2.0).clamp(0.0, 1.0);
++    let dash = (speed - 15.0).clamp(0.0, 1.0);
++    [1.0 - run, run - dash, dash]
++}
++
++/// the game walks at every speed until the run button's held. Odyssey only knows how fast he is
++fn gait(system: &mut System, animator: u32, speed: f32) {
++    let mix = mix(speed);
++    for model in models(system, animator) {
++        let Some(layers) = pointer(system, model + 0x28).and_then(|at| pointer(system, at + 0x30)).and_then(|at| pointer(system, at + 0x14)) else { continue };
++        // only while all five of them move his feet
++        let feet = (0..5).all(|slot| pointer(system, layers + 0x44 + slot * 4).is_some_and(|at| system.memory.mapping_at(at + 0x4C).is_some() && system.memory.read32(at + 0x30) == COUNTER));
++        if !feet || system.memory.mapping_at(layers + 0x80).is_none() {
++            continue;
++        }
++        for slot in 0..5 {
++            let part = mix.get(slot as usize).copied().unwrap_or(0.0).to_bits();
++            // as it was set and as it's used
++            system.memory.write32(layers + 0x58 + slot * 4, part);
++            system.memory.write32(layers + 0x6C + slot * 4, part);
++        }
++    }
++}
++
 +/// what the game's counter of an animation's frames begins with
 +const COUNTER: u32 = 0x3D_91E8;
 +
@@ -3311,6 +3633,13 @@ index 0000000..97c0ae8
 +    }
 +}
 +
++/// before a save state: whoever Mario passes through right now can feel again. The next frame sees to it anew
++pub(crate) fn whole(system: &mut System) {
++    let mut passed = std::mem::take(&mut system.odyssey.passed);
++    let_feel(system, &mut passed);
++    settle(system);
++}
++
 +/// nothing in the level is left numb
 +pub(crate) fn settle(system: &mut System) {
 +    let mut numb = std::mem::take(&mut system.odyssey.numb);
@@ -3341,6 +3670,7 @@ index 0000000..97c0ae8
 +                    state.quiet.set(system, state.page, actor, [false, false, false, false, false, borrowed]);
 +                }
 +            }
++            None if state.enabled && here.is_none() => state.quiet.gone(system),
 +            None if state.enabled => state.quiet.rest(system),
 +            None if fits(system) => state.quiet.set(system, 0, 0, [false; 6]),
 +            None => {}
@@ -3359,8 +3689,11 @@ index 0000000..97c0ae8
 +    let book = state.book.clone().unwrap_or_default();
 +    // no level, a menu or a scene
 +    if here.is_none() || state.idle > 3 {
-+        let quiet = &state.quiet;
-+        quiet.rest(system);
++        if here.is_none() {
++            state.quiet.gone(system);
++        } else {
++            state.quiet.rest(system);
++        }
 +        // what goes round and round (Cappy in the air) has nobody left to end it: he died, left the level or paused
 +        state.moves.rest(&mut system.mixer);
 +    }
@@ -3386,6 +3719,13 @@ index 0000000..97c0ae8
 +    let speed = [0x24, 0x2C].map(|o| f32::from_bits(system.memory.read32(block + o)));
 +    let speed = speed[0].hypot(speed[1]) / 2.0;
 +    let rise = f32::from_bits(system.memory.read32(block + 0x28));
++    // how far Cappy is from Odyssey's camera, were it here: behind Mario as this one looks, and over him
++    let mario = [0, 4, 8].map(|o| f32::from_bits(system.memory.read32(block + o)));
++    let (x, z) = crate::freecam::looking(system, actor).unwrap_or((0.0, -1.0));
++    let eye = [mario[0] - x * 1160.0, mario[1] + 600.0, mario[2] - z * 1160.0];
++    let cappy = state.cap.as_ref().filter(|cap| cap.flew).map_or(mario, |cap| cap.last);
++    let far = (0..3).map(|i| (cappy[i] - eye[i]).powi(2)).sum::<f32>().sqrt();
++    system.mixer.cappy_at(far);
 +    let (_, before, inside, shown) = std::mem::replace(&mut state.heard, (state.count, state.name.clone(), state.pipes.inside(), state.shown));
 +    let mixer = &mut system.mixer;
 +    if state.pipes.inside() && !inside {
@@ -3449,11 +3789,20 @@ index 0000000..97c0ae8
 +        let mut swaps = std::mem::take(&mut system.odyssey.swaps);
 +        swaps.off(system);
 +        system.odyssey.swaps = swaps;
++        if system.odyssey.page != 0 {
++            if let Some((_, ground, _)) = player(system) {
++                let (mut hits, page) = (std::mem::take(&mut system.odyssey.hits), system.odyssey.page);
++                hits.off(system, page, ground - GROUND);
++                system.odyssey.hits = hits;
++            }
++        }
 +        if !std::mem::take(&mut system.odyssey.real_clips).is_empty() {
 +            system.odyssey.clips = Vec::new();
 +        }
 +    }
 +    if !system.odyssey.enabled {
++        let mut passed = std::mem::take(&mut system.odyssey.passed);
++        let_feel(system, &mut passed);
 +        // switched off w/ Cappy out or in a move of these: Mario gets his own power-up, his cap and the game's animation back
 +        if system.odyssey.cap.is_some() || !system.odyssey.shown.is_empty() {
 +            let mut state = std::mem::take(&mut system.odyssey);
@@ -3509,19 +3858,22 @@ index 0000000..97c0ae8
 +    let jumps = system.services.hid.input.buttons.intersects(PadState::A | PadState::B);
 +    state.hush &= jumps;
 +    state.late = state.late.saturating_sub(1);
-+    let cancels = calls && jumps && state.name == "Rolling";
++    let cancels = calls && jumps && state.grounded && state.name == "Rolling";
++    // a ball in the air, over an edge: every way out of a jump gets him out of it
++    let ball = !state.grounded && state.name.starts_with("Rolling");
 +    let low = ["Squat", "Rolling", "HipDrop", "SwimHipDrop", "SwimLand", "SwimSquat", "SwimDie", "Pole", "WallHit", "Damage", "Reaction", "Dead"].iter().any(|move_| state.name.starts_with(move_));
 +    state.wanted = if calls && state.cap.is_some() && !low && !state.dive { WANTS } else { state.wanted.saturating_sub(1) };
 +    let press_ = press;
 +    let press = calls || state.wanted > 0 && state.cap.is_none();
-+    if press && state.extras.cappy && state.cap.is_none() && (!low || cancels) && !state.dive && state.idle < 3 {
++    if press && state.extras.cappy && state.cap.is_none() && (!low || cancels || ball) && !state.dive && state.idle < 3 {
 +        let own = system.memory.read32(block + FIGURE);
 +        let up = !state.grounded;
 +        if (own < 2 || state.suited && !away(system)) && !(up && state.thrown) {
 +            if up {
 +                // breaks off a long jump, like in Odyssey
-+                if state.name == "JumpBroad" {
++                if state.name == "JumpBroad" || ball {
 +                    go(system, ground, FALL);
++                    state.roll = None;
 +                    state.air = None;
 +                }
 +                // the game lets a boomerang go in the air once, and forgets to allow the next when it's not the suit he lands in
@@ -3649,6 +4001,9 @@ index 0000000..97c0ae8
 +    state.since_menu = if menu { 0 } else { state.since_menu.saturating_add(1) };
 +    if stepped && state.grounded && state.roll.is_none() && ["Move", "Run", "Walk", "Dash"].iter().any(|own| state.name.starts_with(own)) {
 +        stride(system, name - 0x38, state.run);
++        if state.real.is_some() {
++            gait(system, name - 0x38, state.run);
++        }
 +    }
 +    // the game stands still and nobody paused it: a scene, where Mario has his cap on. It's back in the air after
 +    state.stirred = if state.idle >= SCENE { 0 } else { state.stirred.saturating_add(u32::from(stepped)) };
@@ -3689,6 +4044,16 @@ index 0000000..97c0ae8
 +        system.odyssey = state;
 +        return;
 +    }
++    if state.real.is_some() {
++        page(system, &mut state);
++        if state.hits.step(system, state.page, ground - GROUND) {
++            hurt(system, &mut state, block, ground, name);
++        }
++        if stepped && state.hurt.is_some() && reel(system, &mut state, block, ground, name, &mut now) {
++            system.odyssey = state;
++            return;
++        }
++    }
 +    if stepped && state.extras.pipes {
 +        let name = called(system, name);
 +        let at = [now[0], now[1], now[2]].map(f32::from_bits);
@@ -3716,6 +4081,21 @@ index 0000000..97c0ae8
 +        return;
 +    }
 +    let out = state.cap.as_ref().is_some_and(|cap| cap.flew);
++    let ball = !state.grounded && state.name.starts_with("Rolling");
++    state.balled = if ball && !state.crouching { state.balled + u32::from(stepped) } else { 0 };
++    // off an edge the hop he starts with is over, he goes on turning
++    if stepped && ball && state.shown == "RollStart" {
++        show(system, &mut state, "");
++    }
++    // pressing crouch anew pounds out of a ball, letting go of it opens it
++    if stepped && ball && !state.dive && (state.since_crouch <= EARLY && state.crouching || state.balled > UNBALL) {
++        let to = if state.crouching { HIP_DROP } else { FALL };
++        if go(system, ground, to) {
++            log::debug!("odyssey: out of the ball in the air");
++            state.roll = None;
++            state.balled = 0;
++        }
++    }
 +    // the game has no ground pound right after a throw in the air, Odyssey does, and the dive comes out of it
 +    if stepped && out && !state.grounded && !state.dive && !state.drill && (3..EARLY + 2).contains(&state.since_crouch) && ["Jump", "Fall"].iter().any(|own| state.name.starts_with(own)) && go(system, ground, HIP_DROP) {
 +        log::debug!("odyssey: pound after a throw");
@@ -3764,6 +4144,9 @@ index 0000000..97c0ae8
 +    }
 +    if state.shown == "Proud" && (state.proud >= PROUD_STEPS || pushed(system) || jump || crouch || held || !["Land", "Wait", "Move", "Run", "Brake"].iter().any(|own| called(system, name).starts_with(own))) {
 +        show(system, &mut state, "");
++    }
++    if stepped {
++        rest(system, &mut state, block, name, jump || crouch || held);
 +    }
 +    if state.shown == "CatchCap" && (state.since_catch >= 6 || state.name != "Wait") {
 +        show(system, &mut state, "");
@@ -3995,6 +4378,12 @@ index 0000000..97c0ae8
 +        let off = !grounded || vy > 20.0 && state.leap.is_some();
 +        let steering = steering.filter(|_| off && !state.drill && (state.name != "JumpBroad" || matches!(&state.leap, Some((leap, ..)) if *leap == LONG_JUMP)));
 +        let before = [state.last[0], state.last[2]].map(f32::from_bits);
++        let far = (0..3).any(|i| (f32::from_bits(now[i]) - f32::from_bits(state.last[i])).abs() > FLUNG);
++        state.flung = !grounded && (far || state.flung) && state.leap.is_none() && ["Jump", "Fall"].iter().any(|own| state.name.starts_with(own));
++        if state.flung {
++            log::trace!("odyssey: flung, {vx:.1} {vy:.1} {vz:.1}, {}", state.name);
++        }
++        let steering = steering.filter(|_| !state.flung);
 +        match steering {
 +            None => state.air = None,
 +            Some(steering) => {
@@ -4332,6 +4721,101 @@ index 0000000..97c0ae8
 +    }).collect()
 +}
 +
++/// a hit: he loses what he has on, or his life, and is thrown back
++fn hurt(system: &mut System, state: &mut Odyssey, block: u32, ground: u32, name: u32) {
++    let player = ground - GROUND;
++    let own = state.cap.as_ref().map_or_else(|| system.memory.read32(block + FIGURE), |cap| cap.own);
++    if own == 1 {
++        crate::hits::die(system, player);
++        return;
++    }
++    let next = crate::hits::next(system, own);
++    match state.cap.as_mut() {
++        // the game must go on taking him for one with a boomerang
++        Some(cap) => cap.own = next,
++        None => system.memory.write32(block + FIGURE, next),
++    }
++    let clothes = pointer(system, name - 0x38 + 8);
++    if let Some(clothes) = clothes.filter(|_| state.page != 0) {
++        system.memory.write32(state.page + 0xF00, next);
++        if let Err(error) = system.call_guest(crate::backstage::DRESS, &[clothes, state.page + 0xF00], 9_000_000) {
++            log::warn!("odyssey: he keeps his clothes, {error}");
++        }
++    }
++    give_back(system, state);
++    show(system, state, "");
++    (state.leap, state.air, state.roll) = (None, None, None);
++    (state.dive, state.drill, state.skid, state.unroll, state.veil) = (false, false, false, false, false);
++    (state.spin, state.swing, state.flip) = (0, 0, 0);
++    let front = [0xC, 0x14].map(|o| f32::from_bits(system.memory.read32(block + o)));
++    let move_ = called(system, name);
++    // held by something of the game's he only blinks
++    let swims = move_.starts_with("Swim");
++    if ["Dokan", "Goal", "Die", "Demo", "Door", "Cannon", "Pole", "Tree", "Rope", "Square"].iter().any(|own| move_.starts_with(own)) || !swims && !go(system, ground, FALL) {
++        return;
++    }
++    let at = [0, 4, 8].map(|o| f32::from_bits(system.memory.read32(block + o)));
++    let by = enemy(system, at).filter(|&one| crate::pipes::place(system, one).is_some_and(|to| (to[0] - at[0]).hypot(to[2] - at[2]) < 500.0));
++    state.hurt = Some(Hurt { steps: 0, rise: HURT_RISE, front: (front[0], front[1]), down: false, swims, by });
++    show(system, state, if swims { "DamageSwim" } else { "Damage" });
++}
++
++/// a step of being thrown back. False once he's himself again
++fn reel(system: &mut System, state: &mut Odyssey, block: u32, ground: u32, name: u32, now: &mut [u32; 6]) -> bool {
++    let Some(mut hurt) = state.hurt.take() else { return false };
++    let move_ = called(system, name);
++    let own = if hurt.swims { &["Swim", "Fall"][..] } else { &["Fall", "Land", "Wait", "Move", "Jump", "Walk", "Run", "Dash", "Brake", "Turn", "Squat", "Roll", "Hip", "Boomerang", "Throw", "WallHit", "WallKeep"][..] };
++    let input = system.services.hid.input;
++    let wants = pushed(system) || !input.buttons.is_empty();
++    let ends = if hurt.swims { hurt.steps >= HURT_STEPS } else if hurt.down { hurt.steps >= HURT_LAND || hurt.steps >= HURT_STEPS && wants } else { hurt.steps >= 60 };
++    if ends || !own.iter().any(|own| move_.starts_with(own)) {
++        show(system, state, "");
++        let_feel(system, &mut state.passed);
++        state.run = 0.0;
++        return false;
++    }
++    let read = now.map(f32::from_bits);
++    let stands = system.memory.read8(ground) == 1;
++    if !hurt.swims {
++        if !hurt.down && hurt.steps > 1 && stands {
++            (hurt.down, hurt.steps) = (true, 0);
++            show(system, state, "");
++            show(system, state, "DamageLand");
++        }
++        let back = if hurt.down { 0.0 } else { HURT_BACK };
++        let mut speed = [-hurt.front.0 * back, read[4], -hurt.front.1 * back];
++        if !hurt.down {
++            // what the game takes off by itself each step goes in on top
++            let took = if hurt.steps == 0 { 0.0 } else { (f32::from_bits(state.last[4]) - (read[1] - f32::from_bits(state.last[1]))).clamp(0.0, 4.0) };
++            speed[1] = hurt.rise + took;
++            hurt.rise = (hurt.rise - HURT_GRAVITY).max(FALL_CAP);
++        }
++        for (i, v) in speed.into_iter().enumerate() {
++            now[3 + i] = v.to_bits();
++            system.memory.write32(block + 0x24 + 4 * i as u32, now[3 + i]);
++        }
++        for (o, v) in [(0xC, hurt.front.0), (0x14, hurt.front.1)] {
++            system.memory.write32(block + o, v.to_bits());
++        }
++    }
++    hurt.steps += 1;
++    state.hurt = Some(hurt);
++    state.name = move_;
++    state.run = 0.0;
++    state.grounded = stands;
++    state.since_landing = 0;
++    state.last = *now;
++    // Cappy goes on meanwhile
++    cap(system, state, block, read[4], false);
++    // still in the one who did it he would come down on its head
++    if let Some(one) = hurt.by.filter(|_| !hurt.down) {
++        pass_through(system, &mut state.passed, one);
++    } else {
++        let_feel(system, &mut state.passed);
++    }
++    true
++}
++
 +/// the hop every roll begins with, from Odyssey's files
 +fn hop(system: &mut System, state: &mut Odyssey) {
 +    if state.real.is_some() {
@@ -4447,36 +4931,48 @@ index 0000000..97c0ae8
 +    true
 +}
 +
-+/// the stick going round once within half a second or so is a spin, like in Odyssey
++/// the stick's last places count for a spin, this many at most, and how much it has to go round them: once is 3.1
++const ROUNDS: usize = 50;
++const ROUND: f32 = 2.8;
++/// less while he spins already
++const ROUND_ON: f32 = 1.4;
++
++/// how much the stick went round, by the area it swept: a dip, a pause or a twitch back only counts a little less, like in
++/// Odyssey, which adds it up the same way. More to one side than the other is more than nothing
++fn swept(places: &[(f32, f32)]) -> f32 {
++    // pushed half the way is far enough
++    let full = |(x, y): (f32, f32)| {
++        let far = x.hypot(y).max(0.5);
++        (x / far, y / far)
++    };
++    places.windows(2).map(|two| {
++        let ((ax, ay), (bx, by)) = (full(two[0]), full(two[1]));
++        // between far apart ones a fast thumb took the curve and not the straight line
++        let (cross, dot) = (ax * by - ay * bx, ax * bx + ay * by);
++        if dot < -0.9 { 0.0 } else { cross.atan2(dot) * 0.5 * (ax.hypot(ay) * bx.hypot(by)).min(1.0) }
++    }).sum()
++}
++
++/// the stick going round once within the better part of a second is a spin, like in Odyssey
 +fn turn(system: &mut System, state: &mut Odyssey) {
 +    let stick = system.services.hid.input;
-+    // a throw isn't cut short by the stick still going round
 +    let pushed = stick.circle_x.hypot(stick.circle_y) >= 0.7;
 +    // he stands there although the stick is pushed: the game doesn't listen (a text, the end of a level)
 +    state.deaf = if state.idle > 6 { 99 } else if pushed && state.name == "Wait" { state.deaf.saturating_add(1) } else { 0 };
-+    if state.deaf > 4 {
++    if state.deaf > 12 {
 +        state.spin = 0;
 +    }
-+    if !pushed || state.swing > 0 || state.deaf > 4 {
-+        state.stick = None;
++    // a throw isn't cut short by the stick still going round
++    if state.swing > 0 || state.deaf > 12 {
++        state.stick.clear();
 +        return;
 +    }
-+    let angle = stick.circle_y.atan2(stick.circle_x);
-+    let Some((before, mut round, mut still)) = state.stick else {
-+        state.stick = Some((angle, 0.0, 0));
-+        return;
-+    };
-+    let by = (angle - before + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-+    if by.abs() < 0.03 {
-+        still += 1;
-+    } else {
-+        still = 0;
-+        // the other way round starts over
-+        round = if round * by < 0.0 { by } else { round + by };
++    if state.stick.len() >= ROUNDS {
++        state.stick.remove(0);
 +    }
-+    // slow circles are only running in circles
-+    round = if still > 10 { 0.0 } else { round.signum() * (round.abs() - 0.075).max(0.0) };
-+    if round.abs() > 3.6 && state.leap.is_none() && !state.dive && state.grounded {
++    state.stick.push((stick.circle_x, stick.circle_y));
++    let round = swept(&state.stick);
++    if round.abs() > if state.spin > 0 { ROUND_ON } else { ROUND } && state.leap.is_none() && !state.dive && state.grounded {
 +        if state.spin == 0 {
 +            log::debug!("odyssey: spinning");
 +        }
@@ -4485,10 +4981,9 @@ index 0000000..97c0ae8
 +        (state.flip, state.skid) = (0, false);
 +        state.wise = round.signum();
 +        show(system, state, if state.wise < 0.0 && state.real.is_some() { "SpinR" } else { "Spin" });
-+        round -= round.signum() * 2.0;
++        state.stick.drain(..state.stick.len() - 1);
 +    }
-+    log::trace!("odyssey: stick {angle:.2}, round {round:.2}, still {still}");
-+    state.stick = Some((angle, round, still));
++    log::trace!("odyssey: stick {:.2} {:.2}, round {round:.2}", stick.circle_x, stick.circle_y);
 +}
 +
 +/// sends the game's player into another of its moves with its next step, the way its own rules do
@@ -4535,11 +5030,55 @@ index 0000000..97c0ae8
 +    }
 +}
 +
++/// one of the game's things doesn't feel Mario any more, nor he it, `off` says which of its sensors that took
++fn pass_through(system: &mut System, off: &mut Vec<(u32, u32)>, one: u32) {
++    let sensors = |system: &mut System, one: u32| -> Vec<u32> {
++        let Some(group) = pointer(system, one + 0x30) else { return Vec::new() };
++        let Some(list) = pointer(system, group + 8) else { return Vec::new() };
++        let count = system.memory.read32(group).min(8);
++        (0..count).filter_map(|i| pointer(system, list + i * 4).filter(|&sensor| system.memory.mapping_at(sensor + 0x28).is_some() && system.memory.read32(sensor + 0x28) == one)).collect()
++    };
++    let others = sensors(system, one);
++    for &sensor in &others {
++        system.memory.write16(sensor + FELT, 0);
++        if system.memory.read8(sensor + FEELS) == 1 && system.memory.read32(FEEL) == 0xE92D_4010 && system.memory.read32(FEEL_NOT) == 0xE92D_4010 {
++            if let Err(error) = system.call_guest(FEEL_NOT, &[sensor], 100_000) {
++                log::warn!("odyssey: {error}");
++            }
++            off.push((sensor, one));
++        }
++    }
++    // what he has felt this step he acts on in the next
++    let Some(mario) = actor(system) else { return };
++    for sensor in sensors(system, mario) {
++        let Some(list) = pointer(system, sensor + FELT + 2) else { continue };
++        let count = u32::from(system.memory.read16(sensor + FELT)).min(64);
++        let felt: Vec<u32> = (0..count).map(|i| system.memory.read32(list + 4 * i)).filter(|one| !others.contains(one)).collect();
++        for (i, one) in felt.iter().enumerate() {
++            system.memory.write32(list + 4 * i as u32, *one);
++        }
++        system.memory.write16(sensor + FELT, felt.len() as u16);
++    }
++}
++
++/// and now it does
++fn let_feel(system: &mut System, off: &mut Vec<(u32, u32)>) {
++    for (sensor, owner) in off.drain(..) {
++        if system.memory.mapping_at(sensor + 0x28).is_some() && system.memory.read32(sensor + 0x28) == owner && system.memory.read8(sensor + FEELS) == 0 {
++            if let Err(error) = system.call_guest(FEEL, &[sensor], 100_000) {
++                log::warn!("odyssey: {error}");
++            }
++        }
++    }
++}
++
 +/// they feel again
 +fn feel_again(system: &mut System, numb: &mut Vec<(u32, u32, u32)>) {
 +    for (sensor, owner, wide) in numb.drain(..) {
-+        if system.memory.mapping_at(sensor + 0x28).is_some() && system.memory.read32(sensor + 0x28) == owner && system.memory.read32(sensor + WIDE) == NOTHING {
-+            system.memory.write32(sensor + WIDE, wide);
++        if system.memory.mapping_at(sensor + 0x28).is_some() && system.memory.read32(sensor + 0x28) == owner {
++            if system.memory.read32(sensor + WIDE) == NOTHING {
++                system.memory.write32(sensor + WIDE, wide);
++            }
 +        }
 +    }
 +}
@@ -4547,6 +5086,12 @@ index 0000000..97c0ae8
 +/// how far round a sensor feels, and what leaves none w/ the 80 and 90 of Cappy's own two
 +const WIDE: u32 = 0x14;
 +const NOTHING: u32 = 0xC2AA_0000;
++/// whether it feels at all, and the game's functions for that
++const FEELS: u32 = 0x24;
++const FEEL: u32 = 0x001E_B9FC;
++const FEEL_NOT: u32 = 0x001E_BA48;
++/// how many others it feels now, and after that the list of them
++const FELT: u32 = 0x1A;
 +
 +fn cap(system: &mut System, state: &mut Odyssey, block: u32, vy: f32, held: bool) -> bool {
 +    feel_again(system, &mut state.numb);
@@ -5012,6 +5557,44 @@ index 0000000..97c0ae8
 +        system.memory.write32(entry, before);
 +    }
 +}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// the stick going round `by` degrees a frame for so many turns, this far out: whether that's a spin
++    fn spins(by: f32, turns: f32, far: f32, thumb: impl Fn(usize) -> f32) -> bool {
++        let mut places = Vec::new();
++        (0..(turns * 360.0 / by) as usize).any(|i| {
++            if places.len() >= ROUNDS {
++                places.remove(0);
++            }
++            let (angle, far) = ((by * i as f32).to_radians(), far * thumb(i));
++            places.push((far * angle.cos(), far * angle.sin()));
++            swept(&places).abs() > ROUND
++        })
++    }
++
++    #[test]
++    fn a_turn_of_the_stick_is_a_spin() {
++        for by in [8.0, 12.0, 20.0, 30.0, 45.0, 90.0] {
++            assert!(spins(by, 1.25, 1.0, |_| 1.0), "{by}");
++        }
++        // a thumb that doesn't reach the edge, and one that slips for a frame now and then
++        assert!(spins(12.0, 1.25, 0.6, |_| 1.0));
++        assert!(spins(15.0, 1.25, 1.0, |i| if i % 7 == 0 { 0.4 } else { 1.0 }));
++    }
++
++    #[test]
++    fn running_about_is_not() {
++        assert!(!spins(5.0, 4.0, 1.0, |_| 1.0));
++        assert!(!spins(12.0, 0.75, 1.0, |_| 1.0));
++        // to and fro
++        let places: Vec<_> = (0..50).map(|i| (if i / 5 % 2 == 0 { 1.0 } else { -1.0 }, 0.1)).collect();
++        assert!(swept(&places).abs() < 1.0);
++    }
++}
++
 diff --git a/crates/zakuro-core/src/pipes.rs b/crates/zakuro-core/src/pipes.rs
 new file mode 100644
 index 0000000..cbc2eb8
@@ -5293,10 +5876,10 @@ index 0000000..cbc2eb8
 +}
 diff --git a/crates/zakuro-core/src/poses.rs b/crates/zakuro-core/src/poses.rs
 new file mode 100644
-index 0000000..b7a264a
+index 0000000..8a29ded
 --- /dev/null
 +++ b/crates/zakuro-core/src/poses.rs
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,342 @@
 +//! Animations for Mario that 3D Land doesn't have, handed to the game in its own format.
 +//! A clip is plain text, bones and angles; it is written into the game's memory as one of its animations, and one entry of
 +//! Mario's table of animations points there for as long as the game takes to start it. Nothing of the game's stays changed.
@@ -5314,6 +5897,10 @@ index 0000000..b7a264a
 +    pub turn: [Vec<Key>; 3],
 +    /// where it is against the bone it hangs on, the game's own when not given
 +    pub place: Option<[Vec<Key>; 3]>,
++    /// how far it is from the game's own place
++    pub moved: Option<[Vec<Key>; 3]>,
++    /// how much it's stretched
++    pub size: Option<[Vec<Key>; 3]>,
 +}
 +
 +#[derive(Debug, Clone, Default, PartialEq)]
@@ -5335,7 +5922,7 @@ index 0000000..b7a264a
 +        } else if let (true, Some(clip)) = (words.len() >= 4, clips.last_mut()) {
 +            let three = |from: usize, scale: f32| [0, 1, 2].map(|i| keys(words[from + i], scale));
 +            let place = (words.len() >= 7).then(|| three(4, 1.0));
-+            clip.bones.push(Bone { name: words[0].into(), turn: three(1, std::f32::consts::PI / 180.0), place });
++            clip.bones.push(Bone { name: words[0].into(), turn: three(1, std::f32::consts::PI / 180.0), place, moved: None, size: None });
 +        }
 +    }
 +    clips
@@ -5360,8 +5947,9 @@ index 0000000..b7a264a
 +    keys
 +}
 +
-+/// the entry of Mario's table that is borrowed while an animation starts, one the game has no use for in its levels
-+pub const BORROWED: &str = "DummyPropeller";
++/// the entry of Mario's table that is borrowed while an animation starts, one the game has no use for in its levels.
++/// Every body has it, small Mario too (he has no DummyPropeller)
++pub const BORROWED: &str = "WaitCourseSelect";
 +/// the animation whose list of bones is copied, it has all of them
 +const DONOR: &str = "CannonFly";
 +/// one animation still blends out while the next plays, so they take turns
@@ -5597,40 +6185,43 @@ index 0000000..b7a264a
 +        let flags = read(system, from);
 +        out.extend([0x0040_EFC0, 0, 5]);
 +        out[element + 1] = relative(element + 1, name);
-+        out.extend([1.0f32.to_bits(); 3]);
-+        // the turn, a fourth number that isn't used, then the place
-+        let mut curves: Vec<(usize, &Vec<Key>, f32)> = Vec::new();
-+        for (word, bit) in [(6, 9), (7, 10), (8, 11), (9, 0), (10, 13), (11, 14), (12, 15)] {
-+            let own = if bit != 0 && flags >> bit & 1 == 1 { read(system, from + word * 4) } else { 0 };
++        // the size, the turn, a fourth number that isn't used, then the place
++        let mut curves: Vec<(usize, &Vec<Key>, f32, f32)> = Vec::new();
++        for (word, bit) in [(3, 6), (4, 7), (5, 8), (6, 9), (7, 10), (8, 11), (9, 0), (10, 13), (11, 14), (12, 15)] {
++            let fixed = flags >> bit & 1 == 1;
++            let own = if word < 6 { 1.0f32.to_bits() } else if bit != 0 && flags >> bit & 1 == 1 { read(system, from + word * 4) } else { 0 };
 +            let keys = mine.and_then(|bone| match word {
 +                6..=8 => Some(&bone.turn[word as usize - 6]),
-+                10..=12 => bone.place.as_ref().map(|place| &place[word as usize - 10]),
++                3..=5 => bone.size.as_ref().map(|size| &size[word as usize - 3]),
++                10..=12 => bone.place.as_ref().or(bone.moved.as_ref().filter(|_| fixed)).map(|place| &place[word as usize - 10]),
 +                _ => None,
 +            });
 +            let by = if word >= 10 { body } else { 1.0 };
++            let from = if word >= 10 && mine.is_some_and(|bone| bone.place.is_none()) { f32::from_bits(own) } else { 0.0 };
 +            match keys {
 +                Some(keys) if keys.len() > 1 => {
 +                    out[element] &= !(1 << bit);
-+                    curves.push((out.len(), keys, by));
++                    curves.push((out.len(), keys, by, from));
 +                    out.push(0);
 +                }
-+                Some(keys) if keys.len() == 1 => out.push((keys[0].1 * by).to_bits()),
++                Some(keys) if keys.len() == 1 => out.push((from + keys[0].1 * by).to_bits()),
 +                _ => out.push(own),
 +            }
 +        }
-+        for (word, keys, by) in curves {
++        for (word, keys, by, from) in curves {
 +            out[word] = (out.len() - word) as u32 * 4;
 +            let (start, end) = (keys[0].0, keys[keys.len() - 1].0);
 +            // one stretch of keys, smooth between them
 +            out.extend([start.to_bits(), end.to_bits(), 0, 4, 1, 4]);
 +            out.extend([start.to_bits(), end.to_bits(), 0x68, keys.len() as u32, (1.0 / (end - start)).to_bits()]);
 +            for key in keys {
-+                out.extend([key.0.to_bits(), (key.1 * by).to_bits(), (key.2 * by).to_bits()]);
++                out.extend([key.0.to_bits(), (from + key.1 * by).to_bits(), (key.2 * by).to_bits()]);
 +            }
 +        }
 +    }
 +    Some(out.iter().flat_map(|word| word.to_le_bytes()).collect())
 +}
++
 diff --git a/crates/zakuro-core/src/poses.txt b/crates/zakuro-core/src/poses.txt
 new file mode 100644
 index 0000000..60761f8
@@ -7141,7 +7732,7 @@ index 0e0f752..69216f5 100644
          0x084C => {
              let archive_id = buffer.get(&mut system.memory, 1);
 diff --git a/crates/zakuro-core/src/services/hid.rs b/crates/zakuro-core/src/services/hid.rs
-index 3dba1ab..e52e5bc 100644
+index 3dba1ab..182fe3a 100644
 --- a/crates/zakuro-core/src/services/hid.rs
 +++ b/crates/zakuro-core/src/services/hid.rs
 @@ -1,6 +1,7 @@
@@ -7231,7 +7822,19 @@ index 3dba1ab..e52e5bc 100644
      // the driver makes up the circle pad direction bits from the axes
      buttons |= directions(input.circle_x, input.circle_y, [
          PadState::CIRCLE_RIGHT,
-@@ -307,23 +342,64 @@ pub fn update(system: &mut System, input: InputState) {
+@@ -271,8 +306,9 @@ pub fn update(system: &mut System, input: InputState) {
+     put32(system, base + PAD_BASE + 0x1C, buttons.bits());
+ 
+     // circle pad range is about ±150 on hardware
+-    let circle_x = (input.circle_x.clamp(-1.0, 1.0) * 150.0) as i16;
+-    let circle_y = (input.circle_y.clamp(-1.0, 1.0) * 150.0) as i16;
++    let (push_x, push_y) = system.odyssey.pushed(input.circle_x, input.circle_y);
++    let circle_x = (push_x.clamp(-1.0, 1.0) * 150.0) as i16;
++    let circle_y = (push_y.clamp(-1.0, 1.0) * 150.0) as i16;
+ 
+     let entry = base + PAD_BASE + SECTION_ENTRIES + next * 0x10;
+     put32(system, entry, buttons.bits());
+@@ -307,23 +343,64 @@ pub fn update(system: &mut System, input: InputState) {
      }
  
      // the sensors report the tilt and how fast it changes, tracked whether they're on or not, titles that turn one on wait for its event
@@ -7307,7 +7910,7 @@ index 3dba1ab..e52e5bc 100644
          if let Some(&event) = objects.get(3) {
              system.kernel.signal_event(event);
          }
-@@ -352,34 +428,81 @@ fn rotate(q: Quaternion, [x, y, z]: [f32; 3]) -> [f32; 3] {
+@@ -352,34 +429,81 @@ fn rotate(q: Quaternion, [x, y, z]: [f32; 3]) -> [f32; 3] {
      [x, y, z]
  }
  
@@ -7396,7 +7999,7 @@ index 3dba1ab..e52e5bc 100644
              put16(system, at + i as u32 * 2, *value as u16);
          }
      }
-@@ -397,23 +520,44 @@ mod tests {
+@@ -397,23 +521,44 @@ mod tests {
      #[test]
      fn untilted_the_console_reads_upright_and_still() {
          let mut hid = HidState::default();
@@ -7446,7 +8049,7 @@ index 3dba1ab..e52e5bc 100644
          assert!(close(gravity, [0.0, 0.0, -1.0]) || close(gravity, [0.0, 0.0, 1.0]), "{gravity:?}");
      }
  
-@@ -421,12 +565,32 @@ mod tests {
+@@ -421,12 +566,32 @@ mod tests {
      #[test]
      fn tilting_turns_as_fast_as_the_tilt_changes() {
          let mut hid = HidState::default();
@@ -7483,10 +8086,10 @@ index 3dba1ab..e52e5bc 100644
  }
 diff --git a/crates/zakuro-core/src/smo.rs b/crates/zakuro-core/src/smo.rs
 new file mode 100644
-index 0000000..1538025
+index 0000000..335bc26
 --- /dev/null
 +++ b/crates/zakuro-core/src/smo.rs
-@@ -0,0 +1,800 @@
+@@ -0,0 +1,835 @@
 +//! Reads the player's own copy of Super Mario Odyssey (its files taken out of the game, a folder w/ `ObjectData` in it) for
 +//! the Odyssey movement in Super Mario 3D Land: Mario's animations, carried over to 3D Land's skeleton, and Cappy.
 +//! Nothing of it is stored or passed on, it goes from the player's folder into the running game's memory.
@@ -7595,6 +8198,10 @@ index 0000000..1538025
 +        let steps = frames.round() as usize;
 +        let mut turns: Vec<Vec<[f32; 3]>> = vec![Vec::new(); onto.len()];
 +        let mut places: Vec<Place> = Vec::new();
++        let mut sizes: Vec<Vec<Place>> = vec![Vec::new(); onto.len()];
++        // where neck and shoulders are on the back, they move on it: more than 3D Land's own do
++        let hung: Vec<bool> = onto.iter().map(|joint| ["Head", "ArmL1", "ArmR1"].contains(&joint.name.as_str())).collect();
++        let mut hangs: Vec<Vec<Place>> = vec![Vec::new(); onto.len()];
 +        for step in 0..=steps {
 +            let mut time = step as f32 / steps as f32 * long * rounds;
 +            if rounds != 1.0 && time > 0.0 {
@@ -7614,6 +8221,10 @@ index 0000000..1538025
 +                Some(track) => track.at(b, time, &self.joints[i]),
 +                None => (self.joints[i].turn, self.joints[i].place),
 +            });
++            for (i, joint) in onto.iter().enumerate() {
++                let from = source(if joint.name == "Spine" { "Spine2" } else { &joint.name });
++                sizes[i].push(from.and_then(|from| moved[from].as_ref()).map_or([1.0; 3], |track| track.size(b, time)));
++            }
 +            let mut now: Vec<Turn> = Vec::with_capacity(onto.len());
 +            let mut spots: Vec<Place> = Vec::with_capacity(onto.len());
 +            for (i, joint) in onto.iter().enumerate() {
@@ -7636,7 +8247,15 @@ index 0000000..1538025
 +                    std::array::from_fn(|k| onto_rest[i].1[k] + pose[root].1[k] - rest[root].1[k])
 +                } else {
 +                    joint.parent.map_or(joint.place, |parent| {
-+                        let by = apply(&now[parent], joint.place);
++                        let mut place = joint.place;
++                        if let (true, Some(from)) = (hung[i], of[i]) {
++                            let on = |pose: &[(Turn, Place)], back: &Turn| apply(&turned(back), std::array::from_fn(|k| pose[from].1[k] - pose[root].1[k]));
++                            let (is, was) = (on(&pose, &now[parent]), on(&rest, &onto_rest[parent].0));
++                            let off: Place = std::array::from_fn(|k| is[k] - was[k]);
++                            hangs[i].push(off);
++                            place = std::array::from_fn(|k| place[k] + off[k]);
++                        }
++                        let by = apply(&now[parent], place);
 +                        std::array::from_fn(|k| spots[parent][k] + by[k])
 +                    })
 +                };
@@ -7677,10 +8296,14 @@ index 0000000..1538025
 +                turns[i].push(angles(&own, last));
 +            }
 +        }
++        // the long ones, asleep and so on, move slowly: fewer keys do
++        let near = if frames > 150.0 { 4.0 } else { 1.0 };
 +        let bones = onto.iter().enumerate().filter(|(i, _)| of[*i].is_some()).map(|(i, joint)| Bone {
 +            name: joint.name.clone(),
-+            turn: [0, 1, 2].map(|k| keys(&turns[i].iter().map(|turn| turn[k]).collect::<Vec<_>>(), 0.004, looped)),
-+            place: (joint.name == "JointRoot").then(|| [0, 1, 2].map(|k| keys(&places.iter().map(|place| place[k]).collect::<Vec<_>>(), 0.05, looped))),
++            turn: [0, 1, 2].map(|k| keys(&turns[i].iter().map(|turn| turn[k]).collect::<Vec<_>>(), 0.004 * near, looped)),
++            place: (joint.name == "JointRoot").then(|| [0, 1, 2].map(|k| keys(&places.iter().map(|place| place[k]).collect::<Vec<_>>(), 0.05 * near, looped))),
++            moved: hung[i].then(|| [0, 1, 2].map(|k| keys(&hangs[i].iter().map(|place| place[k]).collect::<Vec<_>>(), 0.05 * near, looped))),
++            size: Some([0, 1, 2].map(|k| keys(&sizes[i].iter().map(|size| size[k]).collect::<Vec<_>>(), 0.004, looped))),
 +        });
 +        Some(Clip { name: called.into(), frames, looped, bones: bones.collect() })
 +    }
@@ -7867,6 +8490,21 @@ index 0000000..1538025
 +impl Track {
 +    fn read(b: &[u8], at: usize) -> Option<Track> {
 +        Some(Track { name: name_at(b, at)?, curves: u64_at(b, at + 8)?, base: u64_at(b, at + 16)?, flags: u32_at(b, at + 24)?, count: *b.get(at + 30)? as usize })
++    }
++
++    /// how much it's stretched along its own x, y and z
++    fn size(&self, b: &[u8], time: f32) -> Place {
++        let mut size = [1.0; 3];
++        if self.flags >> 3 & 1 == 1 {
++            size = std::array::from_fn(|k| f32_at(b, self.base + 4 * k).unwrap_or(1.0));
++        }
++        for i in 0..self.count {
++            let curve = self.curves + 0x30 * i;
++            if let (Some(to @ (4 | 8 | 12)), Some(value)) = (u32_at(b, curve + 0x14), curve_at(b, curve, time)) {
++                size[to as usize / 4 - 1] = value;
++            }
++        }
++        size
 +    }
 +
 +    fn at(&self, b: &[u8], time: f32, rest: &Joint) -> (Turn, Place) {
@@ -8289,10 +8927,10 @@ index 0000000..1538025
 +}
 diff --git a/crates/zakuro-core/src/sounds.rs b/crates/zakuro-core/src/sounds.rs
 new file mode 100644
-index 0000000..024f7a2
+index 0000000..40365ad
 --- /dev/null
 +++ b/crates/zakuro-core/src/sounds.rs
-@@ -0,0 +1,960 @@
+@@ -0,0 +1,999 @@
 +//! Odyssey's sounds for Odyssey's moves, out of the player's own copy: which sound a move makes, on which frame, how loud
 +//! and how high all comes from the game's own list. 3D Land's sounds for the same moves are silent meanwhile.
 +
@@ -8307,9 +8945,9 @@ index 0000000..024f7a2
 +/// the parts of the list Mario and Cappy use
 +const LISTS: [&str; 7] = ["Mario", "MarioFoot", "MarioShakeNoise", "MarioVoice", "Dokan", "DokanCommon", "PossessCap"];
 +/// moves whose sounds are read, by how their names begin
-+const MOVES: [&str; 28] = [
++const MOVES: [&str; 30] = [
 +    "Brake", "ClashWorldStandUp", "Hip", "Jump", "Rolling", "Land", "Spin", "Squat", "StartSpin", "Wall", "Swim", "HeadSl", "DiveIn", "Dokan", "FlyingWait", "Trample", "Damage", "Kick", "Pole", "TouchJump", "Push", "DashTurn", "Slide", "Brake", "Turn", "Run", "Dash",
-+    "Snooze",
++    "Snooze", "Sleep", "WaitRelax",
 +];
 +/// what's played by something happening and not by an animation
 +const EVENTS: [&str; 20] = [
@@ -8433,6 +9071,8 @@ index 0000000..024f7a2
 +    longest: Option<f32>,
 +    /// quieter when slow: from which speed to which, and the loudness at both
 +    speed: Option<[f32; 4]>,
++    /// Cappy's own: how strongly being far from the camera counts
++    far: Option<f32>,
 +}
 +
 +#[derive(Debug, Clone)]
@@ -8871,6 +9511,7 @@ index 0000000..024f7a2
 +                        dull: matches!(one.get("DirectLpfFreq"), Value::Number(_)).then(|| one.get("DirectLpfFreq").number(1.0)),
 +                        longest: matches!(one.get("PlayMaxFrame"), Value::Number(_)).then(|| one.get("PlayMaxFrame").number(0.0)),
 +                        speed: matches!(volume, Value::Map(_)).then(|| ["InMin", "InMax", "OutMin", "OutMax"].map(|key| volume.get(key).number(1.0))),
++                        far: (*from == "PossessCap").then(|| one.get("DistanceFactorVol").number(1.0)),
 +                    })
 +                }).collect();
 +                if !parts.is_empty() {
@@ -8901,6 +9542,9 @@ index 0000000..024f7a2
 +    /// ends w/ the animation or w/ Cappy's flight, and voices end each other
 +    group: Group,
 +    speaks: bool,
++    /// Cappy's are quieter the farther he is: how strongly, and how loud that leaves it now
++    far: Option<f32>,
++    near: f32,
 +}
 +
 +#[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -8914,6 +9558,8 @@ index 0000000..024f7a2
 +#[derive(Debug, Default)]
 +pub struct Mixer {
 +    voices: Vec<Voice>,
++    /// what the way from the camera to Cappy leaves of his sounds
++    cappy: f32,
 +    chance: u32,
 +    last: HashMap<String, usize>,
 +}
@@ -8983,6 +9629,8 @@ index 0000000..024f7a2
 +                before: 0.0,
 +                group,
 +                speaks: play.voice,
++                far: part.far,
++                near: part.far.map_or(1.0, |far| self.cappy.powf(far)),
 +            });
 +        }
 +        if self.voices.len() > 24 {
@@ -8997,12 +9645,19 @@ index 0000000..024f7a2
 +        }
 +    }
 +
++    /// Cappy is that far from the camera. His sounds are as loud as they get up to 220 and gone at 3000, in a straight line,
++    /// says Odyssey's list; most of them fall twice as steeply, which is what's left squared: measured 0.37 at some 1300
++    pub fn cappy_at(&mut self, far: f32) {
++        self.cappy = 1.0 - ((far - 220.0) / 2780.0).clamp(0.0, 1.0);
++    }
++
 +    pub fn silence(&mut self) {
 +        self.voices.clear();
 +    }
 +
 +    pub fn mix(&mut self, out: &mut [[i16; 2]]) {
 +        for voice in &mut self.voices {
++            let near = voice.far.map_or(1.0, |far| self.cappy.powf(far));
 +            let data = &voice.wave.data;
 +            for to in out.iter_mut() {
 +                if voice.wait > 0 {
@@ -9039,7 +9694,8 @@ index 0000000..024f7a2
 +                        break;
 +                    }
 +                }
-+                let value = (value * voice.loud * voice.fade) as i32;
++                voice.near += (near - voice.near) * 0.002;
++                let value = (value * voice.loud * voice.fade * voice.near) as i32;
 +                *to = to.map(|own| (own as i32 + value).clamp(-32768, 32767) as i16);
 +            }
 +        }
@@ -9081,11 +9737,10 @@ index 0000000..024f7a2
 +
 +    /// nothing goes on any more: what repeats ends, what's played once may finish
 +    pub fn rest(&mut self, mixer: &mut Mixer) {
-+        if !self.cap.is_empty() || !self.action.is_empty() {
-+            mixer.end(Group::Cap);
-+            mixer.end(Group::Move);
-+            *self = Moves::default();
-+        }
++        // whatever this remembers: a death or a new level starts it over while the mixer still plays
++        mixer.end(Group::Cap);
++        mixer.end(Group::Move);
++        *self = Moves::default();
 +    }
 +
 +    /// Cappy's own animation, "" when he's on Mario's head
@@ -9180,6 +9835,12 @@ index 0000000..024f7a2
 +        }
 +    }
 +
++    /// Mario's gone, and what he leaves behind goes with him: the next one may stand at the same address with lists of his own
++    pub fn gone(&mut self, system: &mut crate::System) {
++        self.rest(system);
++        *self = Quiet::default();
++    }
++
 +    fn mark(&mut self, system: &mut crate::System, want: [bool; 6]) {
 +        self.now = Some(want);
 +        for &(at, group) in &self.marks {
@@ -9253,15 +9914,31 @@ index 0000000..024f7a2
 +        system.memory.write8(SHOP, 0);
 +    }
 +}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn cappy_is_quieter_far_away() {
++        let mut mixer = Mixer::default();
++        mixer.cappy_at(100.0);
++        assert_eq!(mixer.cappy, 1.0);
++        mixer.cappy_at(1300.0);
++        assert!((mixer.cappy.powi(2) - 0.37).abs() < 0.02);
++        mixer.cappy_at(9000.0);
++        assert_eq!(mixer.cappy, 0.0);
++    }
++}
 diff --git a/crates/zakuro-core/src/state/mod.rs b/crates/zakuro-core/src/state/mod.rs
-index 50cfbc3..25998a2 100644
+index 50cfbc3..0dbf462 100644
 --- a/crates/zakuro-core/src/state/mod.rs
 +++ b/crates/zakuro-core/src/state/mod.rs
 @@ -90,6 +90,11 @@ fn images(system: &System) -> Images {
  impl System {
      /// the console as it is between frames, as a save state
      pub fn save_state(&mut self) -> Result<Vec<u8>, String> {
-+        crate::odyssey::settle(self);
++        crate::odyssey::whole(self);
 +        self.saved_state()
 +    }
 +
@@ -11393,10 +12070,10 @@ index 0000000..744f773
 +}
 diff --git a/crates/zakuro-ps5/src/lib.rs b/crates/zakuro-ps5/src/lib.rs
 new file mode 100644
-index 0000000..c0e4d85
+index 0000000..47d07d1
 --- /dev/null
 +++ b/crates/zakuro-ps5/src/lib.rs
-@@ -0,0 +1,732 @@
+@@ -0,0 +1,740 @@
 +//! the PS5 app's Rust half for Super Mario 3D Land. entry.c calls zakuro_ps5_main, which runs the core's PS5
 +//! runner w/ a smart layout (land.rs: the screens follow the game), modern controls (the right stick turns the camera, L2 or R2
 +//! uses the spare item, always run) and a controller menu (cheats, display, controls, save states, the app's settings).
@@ -11437,7 +12114,7 @@ index 0000000..c0e4d85
 +use std::time::{Instant, SystemTime};
 +
 +use zakuro_core::backstage::{self, Page};
-+use zakuro_core::freecam::Mode;
++use zakuro_core::freecam::{Boss, Mode};
 +use zakuro_core::odyssey::{self, Moves};
 +use zakuro_core::ps5::{app, button, set_app, Effects, Extras, APP_ROWS};
 +use zakuro_core::services::hid::{InputState, PadState};
@@ -11494,6 +12171,8 @@ index 0000000..c0e4d85
 +    moves: u8,
 +    /// a camera of its own on the right stick: 0 the game's, 1 free, 2 behind Mario
 +    free_camera: u8,
++    /// and in the bosses' rooms: 0 the same, 1 from above, 2 the game's own
++    boss_camera: u8,
 +    /// w/ those moves: Cappy, quicker pipes and Odyssey's sounds
 +    cappy: bool,
 +    pipes: bool,
@@ -11508,7 +12187,7 @@ index 0000000..c0e4d85
 +
 +impl Default for Display {
 +    fn default() -> Self {
-+        Display { smart: true, layout: 0, shape: 1, wide_3d: true, always_run: false, camera: 1, item_button: true, moves: 0, free_camera: 0, cappy: true, pipes: false, sounds: false, suits: false, collects: true, swap: false }
++        Display { smart: true, layout: 0, shape: 1, wide_3d: true, always_run: false, camera: 1, item_button: true, moves: 0, free_camera: 0, boss_camera: 0, cappy: true, pipes: false, sounds: false, suits: false, collects: true, swap: false }
 +    }
 +}
 +
@@ -11531,6 +12210,7 @@ index 0000000..c0e4d85
 +            item_button: get("item_button").map_or(default.item_button, |value| value != 0),
 +            moves: get("odyssey_moves").unwrap_or(default.moves).min(2),
 +            free_camera: get("free_camera").unwrap_or(default.free_camera).min(2),
++            boss_camera: get("boss_camera").unwrap_or(default.boss_camera).min(2),
 +            cappy: get("odyssey_cappy").map_or(default.cappy, |value| value != 0),
 +            pipes: get("odyssey_pipes").map_or(default.pipes, |value| value != 0),
 +            sounds: get("odyssey_sounds").map_or(default.sounds, |value| value != 0),
@@ -11542,7 +12222,7 @@ index 0000000..c0e4d85
 +
 +    fn save(&self, data_dir: &Path) {
 +        let text = format!(
-+            "smart_layout = {}\nlayout = {}\ntop_shape = {}\nwidescreen_3d = {}\nalways_run = {}\ncamera_stick = {}\nitem_button = {}\nodyssey_moves = {}\nfree_camera = {}\nodyssey_cappy = {}\nodyssey_pipes = {}\nodyssey_sounds = {}\nodyssey_every_powerup = {}\ncappy_collects = {}\nswap_shoulders = {}\n",
++            "smart_layout = {}\nlayout = {}\ntop_shape = {}\nwidescreen_3d = {}\nalways_run = {}\ncamera_stick = {}\nitem_button = {}\nodyssey_moves = {}\nfree_camera = {}\nboss_camera = {}\nodyssey_cappy = {}\nodyssey_pipes = {}\nodyssey_sounds = {}\nodyssey_every_powerup = {}\ncappy_collects = {}\nswap_shoulders = {}\n",
 +            u8::from(self.smart),
 +            self.layout,
 +            self.shape,
@@ -11552,6 +12232,7 @@ index 0000000..c0e4d85
 +            u8::from(self.item_button),
 +            self.moves,
 +            self.free_camera,
++            self.boss_camera,
 +            u8::from(self.cappy),
 +            u8::from(self.pipes),
 +            u8::from(self.sounds),
@@ -11853,8 +12534,10 @@ index 0000000..c0e4d85
 +        };
 +        system.odyssey.extras = odyssey::Extras { cappy: self.display.cappy, pipes: self.display.pipes, sounds: self.display.sounds, suits: self.display.suits, collects: self.display.collects };
 +        system.freecam.mode = [Mode::Off, Mode::Free, Mode::Behind][usize::from(self.display.free_camera).min(2)];
++        system.freecam.boss = [Boss::Same, Boss::Above, Boss::Own][usize::from(self.display.boss_camera).min(2)];
 +        if !odyssey::fits(system) {
 +            system.freecam.mode = Mode::Off;
++            system.freecam.boss = Boss::Same;
 +        }
 +    }
 +
@@ -11980,6 +12663,7 @@ index 0000000..c0e4d85
 +                Row::new("Odyssey sounds", Some(if self.display.sounds { "On" } else { "Off" }.to_owned()), if self.display.moves == 2 { "Mario's moves and Cappy sound like in Odyssey. Needs SoundData in your Odyssey files." } else { "Only plays with the moves on Real Odyssey." }),
 +                Row::new("Cappy with every power-up", on(self.display.suits), "Cappy also goes with fire, Tanooki, boomerang and the rest. While Mario has one of those, Triangle throws Cappy and Square stays the power-up's."),
 +                Row::new("Cappy collects", on(self.display.collects), "On, Cappy brings back the coins, Star Medals and items he flies through. Off, only Mario collects them. Blocks and enemies he hits either way."),
++                Row::new("Camera with bosses", Some(["Same as everywhere", "From above", "The game's own"][usize::from(self.display.boss_camera).min(2)].to_owned()), "Where Mario fights Boom Boom, Pom Pom or Bowser. From above shows all around him, also with the camera on The game's own."),
 +            ],
 +            menu::SAVE_STATES => {
 +                let mut rows = vec![Row::new("Save here", Some(format!("slot {}", self.slot)), "Left and right pick the slot, the confirm button saves.")];
@@ -12072,6 +12756,7 @@ index 0000000..c0e4d85
 +                    4 => self.display.sounds = !self.display.sounds,
 +                    5 => self.display.suits = !self.display.suits,
 +                    6 => self.display.collects = !self.display.collects,
++                    7 => self.display.boss_camera = cycle(usize::from(self.display.boss_camera), 3) as u8,
 +                    _ => return,
 +                }
 +                self.odyssey(system);
@@ -12902,7 +13587,7 @@ index 8547446..e171b84 100644
      pub fn holding(&self, button: Button) -> bool {
          let reports = self.pro.reports();
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..1cceca5 100644
+index 301e984..7932dd3 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -3,6 +3,7 @@
@@ -13706,7 +14391,7 @@ index 301e984..1cceca5 100644
          self.apply_camera();
          self.apply_microphone();
          self.keyboard.set_keys(self.settings.keys.clone());
-@@ -988,6 +1570,39 @@ impl App {
+@@ -988,6 +1570,40 @@ impl App {
          self.apply_layout();
      }
  
@@ -13726,13 +14411,13 @@ index 301e984..1cceca5 100644
 +
 +    /// Super Mario 3D Land's moves and camera as the settings say
 +    fn apply_odyssey(&mut self) {
-+        use zakuro_core::{freecam::Mode, odyssey::Moves};
++        use zakuro_core::{freecam::{Boss, Mode}, odyssey::Moves};
 +        let land = self.land();
 +        self.pad_panel.land = land;
 +        if !pad_panel::Tab::all(land).contains(&self.pad_panel.tab) {
 +            self.pad_panel.tab = pad_panel::Tab::default();
 +        }
-+        self.menus.odyssey = land.then_some((self.settings.odyssey_moves.min(2), self.settings.free_camera.min(2), [self.settings.odyssey_cappy, self.settings.odyssey_pipes, self.settings.odyssey_sounds, self.settings.odyssey_every_powerup, self.settings.cappy_collects]));
++        self.menus.odyssey = land.then_some((self.settings.odyssey_moves.min(2), [self.settings.free_camera.min(2), self.settings.boss_camera.min(2)], [self.settings.odyssey_cappy, self.settings.odyssey_pipes, self.settings.odyssey_sounds, self.settings.odyssey_every_powerup, self.settings.cappy_collects]));
 +        let Some(game) = self.game.as_mut().filter(|_| land) else { return };
 +        let moves = [Moves::Game, Moves::Style, Moves::Files][usize::from(self.settings.odyssey_moves.min(2))];
 +        if let Err(error) = zakuro_core::odyssey::set(&mut game.system, moves, self.settings.odyssey_files.as_deref()) {
@@ -13741,12 +14426,13 @@ index 301e984..1cceca5 100644
 +        }
 +        game.system.odyssey.extras = zakuro_core::odyssey::Extras { cappy: self.settings.odyssey_cappy, pipes: self.settings.odyssey_pipes, sounds: self.settings.odyssey_sounds, suits: self.settings.odyssey_every_powerup, collects: self.settings.cappy_collects };
 +        game.system.freecam.mode = [Mode::Off, Mode::Free, Mode::Behind][usize::from(self.settings.free_camera.min(2))];
++        game.system.freecam.boss = [Boss::Same, Boss::Above, Boss::Own][usize::from(self.settings.boss_camera.min(2))];
 +    }
 +
      /// gives the running game's cameras what the settings say they see, when it isn't what they have
      fn apply_camera(&mut self) {
          let wanted = (self.settings.camera, self.settings.camera_picture.clone());
-@@ -1036,6 +1651,12 @@ impl App {
+@@ -1036,6 +1652,12 @@ impl App {
          }
      }
  
@@ -13759,7 +14445,7 @@ index 301e984..1cceca5 100644
      /// puts the screens' arrangement and the window scale to use, sizing the window to them
      fn apply_layout(&mut self) {
          if let Some(backend) = &mut self.backend {
-@@ -1049,8 +1670,9 @@ impl App {
+@@ -1049,8 +1671,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -13770,20 +14456,20 @@ index 301e984..1cceca5 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1238,6 +1860,12 @@ impl App {
+@@ -1238,6 +1861,12 @@ impl App {
                      self.apply_settings();
                  }
              }
 +            Action::Odyssey(moves, camera, extras) => {
 +                [self.settings.odyssey_cappy, self.settings.odyssey_pipes, self.settings.odyssey_sounds, self.settings.odyssey_every_powerup, self.settings.cappy_collects] = extras;
-+                (self.settings.odyssey_moves, self.settings.free_camera) = (moves, camera);
++                (self.settings.odyssey_moves, [self.settings.free_camera, self.settings.boss_camera]) = (moves, camera);
 +                self.apply_settings();
 +            }
 +            Action::ChooseOdysseyFiles => self.choose_odyssey_files(),
              Action::ChooseBackground => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the library")
-@@ -1353,11 +1981,15 @@ impl App {
+@@ -1353,11 +1982,15 @@ impl App {
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
          let playing = self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
@@ -13802,7 +14488,7 @@ index 301e984..1cceca5 100644
          if fast {
              // the output waits out fast forward instead of running dry
              if let Some(audio) = &self.audio {
-@@ -1385,7 +2017,7 @@ impl App {
+@@ -1385,7 +2018,7 @@ impl App {
  
          self.next_frame += FRAME_TIME;
          if fast {
@@ -13811,7 +14497,7 @@ index 301e984..1cceca5 100644
                  // n frames in one frame's time, never more than a frame behind
                  Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
                  // nothing to wait for
-@@ -1424,7 +2056,12 @@ impl App {
+@@ -1424,7 +2057,12 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -13825,7 +14511,7 @@ index 301e984..1cceca5 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1443,19 +2080,130 @@ impl App {
+@@ -1443,19 +2081,130 @@ impl App {
  
      /// runs one frame of the game
      fn emulate(&mut self) {
@@ -13957,7 +14643,7 @@ index 301e984..1cceca5 100644
          // the overlay reads the game the program was built on, not another one its library opened
          let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
          if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
-@@ -1611,6 +2359,11 @@ impl App {
+@@ -1611,6 +2360,11 @@ impl App {
      fn save_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -13969,7 +14655,7 @@ index 301e984..1cceca5 100644
          let Some(game) = &mut self.game else { return };
          let started = Instant::now();
          let saved = game.system.save_state().and_then(|bytes| {
-@@ -1622,6 +2375,8 @@ impl App {
+@@ -1622,6 +2376,8 @@ impl App {
          });
          match saved {
              Ok(()) => {
@@ -13978,7 +14664,7 @@ index 301e984..1cceca5 100644
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
                  self.menus.toast = Some((format!("Saved to slot {slot}"), Instant::now()));
              }
-@@ -1635,17 +2390,22 @@ impl App {
+@@ -1635,17 +2391,22 @@ impl App {
      fn load_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -14003,7 +14689,7 @@ index 301e984..1cceca5 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1658,6 +2418,299 @@ impl App {
+@@ -1658,6 +2419,304 @@ impl App {
          self.next_frame = Instant::now();
      }
  
@@ -14081,6 +14767,7 @@ index 301e984..1cceca5 100644
 +                Row::new("Odyssey sounds", on(self.settings.odyssey_sounds), if self.settings.odyssey_moves == 2 { "Mario's moves and Cappy sound like in Odyssey. Needs SoundData next to ObjectData in your files." } else { "Needs your Odyssey files, with SoundData next to ObjectData." }),
 +                Row::new("Cappy with every power-up", on(self.settings.odyssey_every_powerup), "Cappy also goes with fire, Tanooki, boomerang and the rest. While Mario has one of those, X throws Cappy and Y stays the power-up's."),
 +                Row::new("Cappy collects", on(self.settings.cappy_collects), "On, Cappy brings back the coins, Star Medals and items he flies through. Off, only Mario collects them. Blocks and enemies he hits either way."),
++                Row::new("Camera with bosses", Some(pad_panel::BOSS_CAMERAS[usize::from(self.settings.boss_camera.min(2))].to_owned()), "Where Mario fights Boom Boom, Pom Pom or Bowser. From above shows all around him, also with the camera on The game's own."),
 +            ],
 +            Tab::TestSpots => {
 +                let id = self.program_id().unwrap_or(0);
@@ -14249,6 +14936,10 @@ index 301e984..1cceca5 100644
 +                    self.settings.cappy_collects = !self.settings.cappy_collects;
 +                    self.apply_settings();
 +                }
++                8 => {
++                    self.settings.boss_camera = cycle(usize::from(self.settings.boss_camera), 3) as u8;
++                    self.apply_settings();
++                }
 +                _ => {}
 +            },
 +            Tab::TestSpots => {
@@ -14303,7 +14994,7 @@ index 301e984..1cceca5 100644
      /// the file of the running game's cheats
      fn cheats_path(&self) -> Option<PathBuf> {
          let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
-@@ -1683,6 +2736,7 @@ impl App {
+@@ -1683,6 +2742,7 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
@@ -14311,7 +15002,7 @@ index 301e984..1cceca5 100644
          let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
          let show_fps = self.settings.show_fps;
          let game = self.game.as_ref().map(|game| (game.name.clone(), game.fps, game.system.recompiled.is_some()));
-@@ -1701,6 +2755,7 @@ impl App {
+@@ -1701,6 +2761,7 @@ impl App {
              game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
          });
          let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -14319,7 +15010,7 @@ index 301e984..1cceca5 100644
          let (menus, library, settings, jobs, waiting) = (&mut self.menus, &self.library, &mut self.settings, &self.jobs, &self.waiting);
          let mut actions = Vec::new();
          let overlay = gui.frame(window, |ui| {
-@@ -1725,6 +2780,9 @@ impl App {
+@@ -1725,6 +2786,9 @@ impl App {
              if let Some(request) = &keyboard {
                  actions.extend(menus.keyboard(ui.ctx(), request));
              }
@@ -14330,7 +15021,7 @@ index 301e984..1cceca5 100644
              menus.message(ui.ctx());
          });
 diff --git a/crates/zakuro/src/menus.rs b/crates/zakuro/src/menus.rs
-index d3478f8..985c448 100644
+index d3478f8..d3577a9 100644
 --- a/crates/zakuro/src/menus.rs
 +++ b/crates/zakuro/src/menus.rs
 @@ -33,6 +33,10 @@ pub enum Action {
@@ -14338,7 +15029,7 @@ index d3478f8..985c448 100644
      /// pick the picture the cameras see
      ChooseCameraPicture,
 +    /// how Mario moves, and the camera, in Super Mario 3D Land
-+    Odyssey(u8, u8, [bool; 5]),
++    Odyssey(u8, [u8; 2], [bool; 5]),
 +    /// pick the folder w/ the player's Odyssey files
 +    ChooseOdysseyFiles,
      /// save the game's state to the chosen slot, or load it from there
@@ -14349,15 +15040,15 @@ index d3478f8..985c448 100644
  #[derive(Default)]
  pub struct Menus {
 +    /// Super Mario 3D Land's choices for the paused menu, none for other games
-+    pub odyssey: Option<(u8, u8, [bool; 5])>,
++    pub odyssey: Option<(u8, [u8; 2], [bool; 5])>,
      /// the menu over a running game
      pub menu_open: bool,
      /// the cheats window, and the cheat being written in it
-@@ -477,6 +483,34 @@ impl Menus {
+@@ -477,6 +483,37 @@ impl Menus {
                  if let Some(program_id) = program_id.filter(|_| wide(ui, "Settings for this game")) {
                      self.game_settings = Some((program_id, name.to_owned()));
                  }
-+                if let Some((moves, camera, extras)) = self.odyssey {
++                if let Some((moves, [camera, bosses], extras)) = self.odyssey {
 +                    ui.add_space(4.0);
 +                    ui.label("Mario moves like in Odyssey (beta)");
 +                    let (mut new_moves, mut new_camera) = (usize::from(moves), usize::from(camera));
@@ -14380,15 +15071,18 @@ index d3478f8..985c448 100644
 +                    }
 +                    ui.label("Camera");
 +                    list(ui, "free camera", &mut new_camera, crate::pad_panel::CAMERAS);
-+                    if (new_moves, new_camera, new_extras) != (usize::from(moves), usize::from(camera), extras) {
-+                        actions.push(Action::Odyssey(new_moves as u8, new_camera as u8, new_extras));
++                    let mut new_bosses = usize::from(bosses);
++                    ui.label("Camera with bosses");
++                    list(ui, "boss camera", &mut new_bosses, crate::pad_panel::BOSS_CAMERAS);
++                    if (new_moves, new_camera, new_bosses, new_extras) != (usize::from(moves), usize::from(camera), usize::from(bosses), extras) {
++                        actions.push(Action::Odyssey(new_moves as u8, [new_camera as u8, new_bosses as u8], new_extras));
 +                    }
 +                    ui.add_space(4.0);
 +                }
                  if wide(ui, "Cheats") {
                      self.cheats_open = true;
                  }
-@@ -730,6 +764,8 @@ impl Menus {
+@@ -730,6 +767,8 @@ impl Menus {
                  filter(ui, &mut settings.filter);
                  integer_scale(ui, &mut settings.integer_scale);
                  top_shape(ui, &mut settings.top_shape);
@@ -14397,7 +15091,7 @@ index d3478f8..985c448 100644
                  stereo_3d(ui, &mut settings.stereo);
                  let stereo = settings.stereo != Stereo3d::Off;
                  ui.add_enabled_ui(stereo, |ui| depth_3d(ui, &mut settings.depth_3d));
-@@ -823,6 +859,23 @@ impl Menus {
+@@ -823,6 +862,23 @@ impl Menus {
                  }
                  ui.label(RichText::new("Drag with the right mouse button to tilt the console, for games that use the motion sensors.").weak());
  
@@ -14421,7 +15115,7 @@ index d3478f8..985c448 100644
                  ui.separator();
                  ui.heading("Controller");
                  egui::Grid::new("controller").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
-@@ -1070,7 +1123,7 @@ fn filter(ui: &mut egui::Ui, value: &mut Filter) {
+@@ -1070,7 +1126,7 @@ fn filter(ui: &mut egui::Ui, value: &mut Filter) {
              }
          })
          .response
@@ -14432,10 +15126,10 @@ index d3478f8..985c448 100644
  fn integer_scale(ui: &mut egui::Ui, value: &mut bool) {
 diff --git a/crates/zakuro/src/pad_panel.rs b/crates/zakuro/src/pad_panel.rs
 new file mode 100644
-index 0000000..804e743
+index 0000000..6e474b4
 --- /dev/null
 +++ b/crates/zakuro/src/pad_panel.rs
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,476 @@
 +//! the controller's own menu over the game, X held half a second opens it during gameplay:
 +//! a Cheats tab, codes tested on this game, and a Debug tab of test spots to save and go back to,
 +//! LB and RB go from one tab to the other, the d-pad moves, A picks, B or X closes
@@ -14759,6 +15453,7 @@ index 0000000..804e743
 +/// the choices on the Odyssey tab
 +pub const MOVES: [&str; 3] = ["Off", "Simple", "Real Odyssey (your files)"];
 +pub const CAMERAS: [&str; 3] = ["The game's own", "Free", "Behind Mario"];
++pub const BOSS_CAMERAS: [&str; 3] = ["Same as everywhere", "From above", "The game's own"];
 +
 +/// one line of a tab: what it is, its value when it has one (d-pad left and right change it), and a note shown when it's picked
 +#[derive(Debug, Clone, Default)]
@@ -15062,7 +15757,7 @@ index 6d8b6b7..e55356c 100644
  #[allow(clippy::too_many_arguments)]
  fn recompile(
 diff --git a/crates/zakuro/src/settings.rs b/crates/zakuro/src/settings.rs
-index 5f8d429..924cb0f 100644
+index 5f8d429..25555da 100644
 --- a/crates/zakuro/src/settings.rs
 +++ b/crates/zakuro/src/settings.rs
 @@ -519,6 +519,8 @@ pub struct GameSettings {
@@ -15074,7 +15769,7 @@ index 5f8d429..924cb0f 100644
  }
  
  #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-@@ -583,6 +585,39 @@ pub struct Settings {
+@@ -583,6 +585,41 @@ pub struct Settings {
      /// what the console's mic hears
      #[serde(deserialize_with = "or_default")]
      pub microphone: MicrophoneSource,
@@ -15111,10 +15806,12 @@ index 5f8d429..924cb0f 100644
 +    pub vibration: bool,
 +    /// a camera on the right stick there: 0 the game's own, 1 free, 2 behind Mario
 +    pub free_camera: u8,
++    /// and in the bosses' rooms: 0 the same, 1 from above, 2 the game's own
++    pub boss_camera: u8,
      /// the name the player goes by in rooms, the console's own too
      pub nickname: String,
      /// the number that tells this console apart over local wireless, made once
-@@ -625,6 +660,25 @@ impl Default for Settings {
+@@ -625,6 +662,26 @@ impl Default for Settings {
              camera: CameraSource::Webcam,
              camera_picture: None,
              microphone: MicrophoneSource::Nothing,
@@ -15137,10 +15834,11 @@ index 5f8d429..924cb0f 100644
 +            swap_shoulders: false,
 +            vibration: false,
 +            free_camera: 0,
++            boss_camera: 0,
              nickname: String::new(),
              console_id: 0,
              room_address: String::new(),
-@@ -662,6 +716,7 @@ impl GameSettings {
+@@ -662,6 +719,7 @@ impl GameSettings {
          settings.depth_3d = self.depth_3d.unwrap_or(settings.depth_3d);
          settings.language = self.language.unwrap_or(settings.language);
          settings.recompiled = self.recompiled.unwrap_or(settings.recompiled);
@@ -15148,7 +15846,7 @@ index 5f8d429..924cb0f 100644
      }
  }
  
-@@ -742,7 +797,7 @@ fn path() -> Option<PathBuf> {
+@@ -742,7 +800,7 @@ fn path() -> Option<PathBuf> {
      } else {
          var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config")))
      };
