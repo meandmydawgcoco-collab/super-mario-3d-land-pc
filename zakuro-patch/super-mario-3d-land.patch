@@ -1293,10 +1293,10 @@ index 0000000..181912e
 +}
 diff --git a/crates/zakuro-core/src/capture.rs b/crates/zakuro-core/src/capture.rs
 new file mode 100644
-index 0000000..005149c
+index 0000000..b788934
 --- /dev/null
 +++ b/crates/zakuro-core/src/capture.rs
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,414 @@
 +//! Capturing in Super Mario 3D Land, like in Super Mario Odyssey: Cappy lands on a creature's head and Mario is it. The game's
 +//! own creature stays what's seen, w/ its own animations. It thinks nothing meanwhile and goes where Mario goes, who walks and
 +//! jumps under it unseen. Crouching lets go of it.
@@ -1337,9 +1337,10 @@ index 0000000..005149c
 +    land: &'static str,
 +}
 +
-+const KINDS: [Kind; 9] = [
++const KINDS: [Kind; 10] = [
 +    Kind { class: 0x003D_2CE8, name: "Goomba", head: 124.0, high: 100.0, pace: 15.0, way: Way::Walks, wait: "Wait", walk: "Walk", run: "Run", rise: "JumpStart", fall: "FallLoop", land: "Land" },
 +    Kind { class: 0x003C_49E0, name: "Tail Goomba", head: 124.0, high: 100.0, pace: 15.0, way: Way::Walks, wait: "Walk", walk: "Walk", run: "Walk", rise: "Jump", fall: "JumpWait", land: "Land" },
++    Kind { class: BIG, name: "Giant Tail Goomba", head: 365.0, high: 0.0, pace: 15.0, way: Way::Walks, wait: "Walk", walk: "Walk", run: "Walk", rise: "Jump", fall: "JumpWait", land: "Land" },
 +    Kind { class: 0x003C_4D50, name: "Paragoomba", head: 134.0, high: 100.0, pace: 15.0, way: Way::Flaps, wait: "Fly", walk: "Fly", run: "Fly", rise: "Fly", fall: "Fly", land: "Fly" },
 +    Kind { class: 0x003D_2C4C, name: "Bullet Bill", head: 110.0, high: 0.0, pace: 24.0, way: Way::Shoots, wait: "Wait", walk: "Wait", run: "Wait", rise: "Wait", fall: "Wait", land: "Wait" },
 +    Kind { class: 0x003C_4944, name: "Tail Bullet Bill", head: 110.0, high: 0.0, pace: 24.0, way: Way::Shoots, wait: "Wait", walk: "Wait", run: "Wait", rise: "Wait", fall: "Wait", land: "Wait" },
@@ -1349,6 +1350,11 @@ index 0000000..005149c
 +    Kind { class: 0x003C_FD1C, name: "Cheep Cheep", head: 132.0, high: 0.0, pace: 20.0, way: Way::Swims, wait: "SwimWait", walk: "SwimWait", run: "SwimWait", rise: "SwimWait", fall: "SwimWait", land: "SwimWait" },
 +];
 +
++/// the giant one is no class of its own: the level calls it KuriboTailBig, a Tail Goomba w/ another model
++const BIG: u32 = 1;
++const TAILED: u32 = 0x003C_49E0;
++const CALLED: u32 = 0x10;
++
 +/// for tests
 +pub fn can(system: &mut System, actor: u32) -> bool {
 +    kind_of(system, actor).is_some()
@@ -1356,7 +1362,13 @@ index 0000000..005149c
 +
 +/// which one this is
 +fn kind_of(system: &mut System, actor: u32) -> Option<usize> {
-+    let class = system.memory.read32(actor);
++    let mut class = system.memory.read32(actor);
++    if class == TAILED {
++        let name = system.memory.read32(actor + CALLED);
++        if system.memory.mapping_at(name + 13).is_some() && *b"Big" == [10, 11, 12].map(|i| system.memory.read8(name + i)) {
++            class = BIG;
++        }
++    }
 +    KINDS.iter().position(|kind| kind.class == class)
 +}
 +
@@ -1436,7 +1448,7 @@ index 0000000..005149c
 +    pub fn near(&mut self, system: &mut System, cappy: V, wet: bool) -> Option<(u32, V)> {
 +        let mut best: Option<(f32, u32, V)> = None;
 +        for actor in crate::pipes::actors(system) {
-+            if !kind_of(system, actor).is_some_and(|kind| (KINDS[kind].way == Way::Swims) == wet) || system.memory.read16(actor + 0x54) != 0 || self.dazed.iter().any(|(one, _)| one.actor == actor) {
++            if !kind_of(system, actor).is_some_and(|kind| KINDS[kind].way == Way::Swims || !wet) || system.memory.read16(actor + 0x54) != 0 || self.dazed.iter().any(|(one, _)| one.actor == actor) {
 +                continue;
 +            }
 +            let Some(at) = crate::pipes::place(system, actor) else { continue };
@@ -1495,12 +1507,12 @@ index 0000000..005149c
 +
 +    /// another one like it under his feet joins from below
 +    pub fn stack(&mut self, system: &mut System, page: u32, at: V, falls: bool) -> Option<V> {
-+        if !falls || self.kind().way != Way::Walks || self.dives() || self.all.len() >= 10 {
++        if !falls || self.kind().way != Way::Walks || self.kind().high == 0.0 || self.dives() || self.all.len() >= 10 {
 +            return None;
 +        }
-+        let class = self.kind().class;
++        // any that walks will do, also one w/ a tail
 +        for actor in crate::pipes::actors(system) {
-+            if system.memory.read32(actor) != class || system.memory.read16(actor + 0x54) != 0 || self.all.iter().any(|one| one.actor == actor) {
++            if !kind_of(system, actor).is_some_and(|kind| KINDS[kind].way == Way::Walks && KINDS[kind].high > 0.0) || system.memory.read16(actor + 0x54) != 0 || self.all.iter().any(|one| one.actor == actor) {
 +                continue;
 +            }
 +            let Some(to) = crate::pipes::place(system, actor) else { continue };
@@ -1552,9 +1564,10 @@ index 0000000..005149c
 +
 +    /// its own kind takes him for one of them
 +    pub fn friends(&mut self, system: &mut System, at: V) {
-+        let class = self.kind().class;
++        let (class, walks) = (self.kind().class, self.kind().way == Way::Walks);
 +        for actor in crate::pipes::actors(system) {
-+            if system.memory.read32(actor) != class || system.memory.read16(actor + 0x54) != 0 || self.off.iter().any(|(_, owner)| *owner == actor) {
++            let friend = system.memory.read32(actor) == class || walks && kind_of(system, actor).is_some_and(|kind| KINDS[kind].way == Way::Walks);
++            if !friend || system.memory.read16(actor + 0x54) != 0 || self.off.iter().any(|(_, owner)| *owner == actor) {
 +                continue;
 +            }
 +            if crate::pipes::place(system, actor).is_some_and(|to| (to[0] - at[0]).hypot(to[2] - at[2]) < COMES) {
@@ -1569,7 +1582,8 @@ index 0000000..005149c
 +        self.landed = if grounded { self.landed.saturating_add(1) } else { 0 };
 +        let fast = speed[0].hypot(speed[2]);
 +        let kind = self.kind();
-+        let name = match () {
++        // each its own way: one w/ a tail has other animations
++        let shows = |kind: &Kind| match () {
 +            _ if self.steps < DIVES + 8 => kind.rise,
 +            _ if !grounded && speed[1] > 4.0 => kind.rise,
 +            _ if !grounded => kind.fall,
@@ -1588,6 +1602,7 @@ index 0000000..005149c
 +            }
 +            face(system, pose, turned);
 +            call(system, STOP, &[one.actor]);
++            let name = kind_of(system, one.actor).map_or(kind.wait, |own| shows(&KINDS[own]));
 +            if one.shown != name {
 +                one.shown = name;
 +                play(system, page, one.actor, name);
@@ -1602,7 +1617,7 @@ index 0000000..005149c
 +
 +    /// is what he's in still there?
 +    pub fn holds(&self, system: &mut System) -> bool {
-+        self.all.iter().all(|one| system.memory.mapping_at(one.actor).is_some() && system.memory.read32(one.actor) == self.kind().class && system.memory.read8(one.actor + 0x54) == 0)
++        self.all.iter().all(|one| system.memory.mapping_at(one.actor).is_some() && kind_of(system, one.actor).is_some() && system.memory.read8(one.actor + 0x54) == 0)
 +    }
 +
 +    /// he's out again, they come to themselves in a moment
@@ -1783,10 +1798,10 @@ index 0000000..1c83cb2
 +}
 diff --git a/crates/zakuro-core/src/freecam.rs b/crates/zakuro-core/src/freecam.rs
 new file mode 100644
-index 0000000..fe65012
+index 0000000..3ac1084
 --- /dev/null
 +++ b/crates/zakuro-core/src/freecam.rs
-@@ -0,0 +1,597 @@
+@@ -0,0 +1,756 @@
 +//! A free camera for Super Mario 3D Land (European build), like Odyssey's: the right stick turns it around Mario. An option,
 +//! off by default. Every camera of the game is an object saying where it stands and what it looks at, worked out by its own
 +//! `calc`. While this is on, the current one's table of functions is a copy whose `calc` is the game's empty one, and position
@@ -1796,6 +1811,7 @@ index 0000000..fe65012
 +use crate::clip;
 +use crate::memory::{MemoryRegion, MemoryState, Permission};
 +use crate::odyssey;
++use crate::services::hid::{InputState, PadState};
 +use crate::walls::Walls;
 +use zakuro_common::memory_map::{FCRAM_PADDR, PAGE_SIZE};
 +use zakuro_cpu::Bus;
@@ -1842,6 +1858,8 @@ index 0000000..fe65012
 +/// going up over him: radians a step and how many
 +const RISE: f32 = 0.2;
 +const RISES: u32 = 5;
++/// frames something has to be in the way before it looks for another side
++const TIGHT: u32 = 12;
 +
 +#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 +pub enum Mode {
@@ -1869,6 +1887,16 @@ index 0000000..fe65012
 +pub struct FreeCamera {
 +    pub mode: Mode,
 +    pub boss: Boss,
++    /// levels that scroll by themselves don't: the camera goes along w/ Mario there too
++    pub waits: bool,
++    /// a click of the left stick shows the level through Mario's eyes, like in Odyssey
++    pub first_person: bool,
++    /// that click, held now, and a frame before
++    pub click: bool,
++    clicked: bool,
++    eyes: Option<Eyes>,
++    /// where the game has the angle the camera sees, and what it was before that view
++    angle: Option<(u32, f32)>,
 +    /// how far it should be, it gets there gently
 +    wide: f32,
 +    /// the copied table's place, to the game
@@ -1904,6 +1932,9 @@ index 0000000..fe65012
 +    walls: Walls,
 +    /// how much of its distance walls leave it, eased
 +    room_left: Option<f32>,
++    /// for how long something has been close behind it, and the side it swings to for that
++    tight: u32,
++    swing: Option<f32>,
 +    /// how much higher than the game has it the level's own camera is held, for Odyssey's high jumps
 +    lift: f32,
 +    show: Option<Show>,
@@ -1933,7 +1964,7 @@ index 0000000..fe65012
 +        }
 +        let name = named(system, camera);
 +        let calc = system.memory.read32(table + 4 * CALC);
-+        if !playing(&name) || system.memory.read32(table + 4 * (FUNCTIONS - 1)) >> 20 == 0 || calc == EMPTY {
++        if !(playing(&name) || state.waits && name == SCROLLS) || system.memory.read32(table + 4 * (FUNCTIONS - 1)) >> 20 == 0 || calc == EMPTY {
 +            return None;
 +        }
 +        copy(system, state, table)?;
@@ -2014,6 +2045,15 @@ index 0000000..fe65012
 +fn playing(name: &str) -> bool {
 +    matches!(name, "Parallel" | "RailTower" | "ParallelVersus" | "ParallelTarget" | "TowerTarget" | "Follow")
 +}
++
++/// through his eyes: how fast it turns, how far up and down, the frames to get there, and how high they are
++const LOOKS: (f32, f32, f32) = (0.04, 0.03, 1.2);
++const LOOKS_IN: f32 = 14.0;
++const EYES: f32 = 120.0;
++const WIDE_EYES: f32 = 48.0;
++
++/// the one of the levels that scroll by themselves
++const SCROLLS: &str = "Rail";
 +
 +/// the ones that also keep somebody else in the picture
 +fn fighting(name: &str) -> bool {
@@ -2164,7 +2204,10 @@ index 0000000..fe65012
 +        }
 +    }
 +    let fight = system.freecam.boss != Boss::Same && odyssey::actor(system).and_then(|actor| current(system, actor)).is_some_and(|camera| fighting(&named(system, camera)));
++    let scrolls = system.freecam.waits && odyssey::actor(system).and_then(|actor| current(system, actor)).is_some_and(|camera| named(system, camera) == SCROLLS);
 +    let mode = match system.freecam.boss {
++        _ if system.freecam.eyes.is_some() && system.freecam.mode == Mode::Off => Mode::Free,
++        _ if scrolls && system.freecam.mode == Mode::Off => Mode::Free,
 +        Boss::Above if fight => if system.freecam.mode == Mode::Off { Mode::Free } else { system.freecam.mode },
 +        Boss::Own if fight => Mode::Off,
 +        _ => system.freecam.mode,
@@ -2193,9 +2236,10 @@ index 0000000..fe65012
 +    if mode == Mode::Off || follow(system, &mut state).is_none() {
 +        give_back(system, &mut state);
 +    }
++    eyes(system, &mut state);
 +    // the next level starts from its own view
 +    if mode == Mode::Off || odyssey::actor(system).is_none() {
-+        state = FreeCamera { mode: state.mode, boss: state.boss, room: state.room, seen: state.seen, sees_far: state.sees_far, ..Default::default() };
++        state = FreeCamera { waits: state.waits, first_person: state.first_person, angle: state.angle, click: state.click, clicked: state.clicked, mode: state.mode, boss: state.boss, room: state.room, seen: state.seen, sees_far: state.sees_far, ..Default::default() };
 +    }
 +    system.freecam = state;
 +}
@@ -2239,6 +2283,100 @@ index 0000000..fe65012
 +    }
 +}
 +
++/// through Mario's eyes
++#[derive(Debug, Clone, Copy)]
++struct Eyes {
++    yaw: f32,
++    pitch: f32,
++    turning: [f32; 2],
++    /// 0 the camera's own place, 1 his eyes
++    way: f32,
++    leaves: bool,
++    /// the buttons held when it began
++    down: PadState,
++}
++
++/// before a frame, w/ what the player holds: the click begins and ends it, and while it lasts Mario stands still
++pub fn look(system: &mut System) {
++    let click = system.freecam.click && !system.freecam.clicked;
++    system.freecam.clicked = system.freecam.click;
++    if system.freecam.eyes.is_none() && !(click && system.freecam.first_person) {
++        return;
++    }
++    let input = system.services.hid.input;
++    let still = stands(system);
++    let Some(eyes) = system.freecam.eyes else {
++        let Some((x, z)) = odyssey::actor(system).filter(|_| still).and_then(|actor| looking(system, actor)) else { return };
++        system.freecam.eyes = Some(Eyes { yaw: x.atan2(z), pitch: 0.0, turning: [0.0; 2], way: 0.0, leaves: false, down: input.buttons });
++        log::debug!("free camera: through Mario's eyes");
++        return look(system);
++    };
++    let mut eyes = eyes;
++    let new = input.buttons - eyes.down;
++    eyes.down = input.buttons;
++    eyes.leaves |= !still || click && eyes.way > 0.0 || new.intersects(PadState::A | PadState::B | PadState::START) || !system.freecam.first_person;
++    if !eyes.leaves {
++        let axis = |v: f32| if v.abs() < 0.15 { 0.0 } else { ((v.abs() - 0.15) / 0.85).min(1.0).powf(1.5) * v.signum() };
++        let push = [axis(input.c_stick_x) + axis(input.circle_x), axis(input.c_stick_y) + axis(input.circle_y)].map(|v| v.clamp(-1.0, 1.0));
++        for (turning, goal) in eyes.turning.iter_mut().zip([push[0] * LOOKS.0, push[1] * LOOKS.1]) {
++            *turning += (goal - *turning) * 0.25;
++        }
++        eyes.yaw += eyes.turning[0];
++        eyes.pitch = (eyes.pitch + eyes.turning[1]).clamp(-LOOKS.2, LOOKS.2);
++        // the pause menu opens like always
++        system.services.hid.input = InputState { buttons: PadState::empty(), circle_x: 0.0, circle_y: 0.0, c_stick_x: 0.0, c_stick_y: 0.0, ..input };
++    }
++    eyes.way = (eyes.way + if eyes.leaves { -1.0 / LOOKS_IN } else { 1.0 / LOOKS_IN }).clamp(0.0, 1.0);
++    system.freecam.eyes = (!eyes.leaves || eyes.way > 0.0).then_some(eyes);
++}
++
++/// is he on the ground and nothing going on?
++fn stands(system: &mut System) -> bool {
++    let Some((_, ground, name)) = odyssey::player(system) else { return false };
++    if system.memory.read8(ground) != 1 || system.odyssey.wins().is_some() || system.snapshot.busy() {
++        return false;
++    }
++    // only where the camera is one that can be taken over
++    let Some(camera) = odyssey::actor(system).and_then(|actor| current(system, actor)) else { return false };
++    let name_ = named(system, camera);
++    if !(playing(&name_) || system.freecam.waits && name_ == SCROLLS) {
++        return false;
++    }
++    let move_ = odyssey::called(system, name);
++    ["Wait", "Move", "Land", "Run", "Walk", "Dash", "Brake", "Turn"].iter().any(|own| move_.starts_with(own))
++}
++
++/// the picture from where his eyes are, on top of what the camera does by itself
++fn eyes(system: &mut System, state: &mut FreeCamera) -> Option<()> {
++    let Some(eyes) = state.eyes.filter(|_| state.taken.is_some()) else {
++        if let Some((at, own)) = state.angle.take().filter(|&(at, _)| mapped(system, at)) {
++            system.memory.write32(at, own.to_bits());
++        }
++        return None;
++    };
++    let (camera, _) = state.taken?;
++    let (block, ..) = odyssey::player(system)?;
++    let mario = read(system, block);
++    let dir = [eyes.yaw.sin() * eyes.pitch.cos(), eyes.pitch.sin(), -eyes.yaw.cos() * eyes.pitch.cos()];
++    let ease = eyes.way * eyes.way * (3.0 - 2.0 * eyes.way);
++    let at = system.memory.read32(camera + ANGLE);
++    if mapped(system, at) {
++        let own = match state.angle {
++            Some((was, own)) if was == at => own,
++            _ => f32::from_bits(system.memory.read32(at)),
++        };
++        if (5.0..=90.0).contains(&own) {
++            state.angle = Some((at, own));
++            system.memory.write32(at, (own + (WIDE_EYES.max(own) - own) * ease).to_bits());
++        }
++    }
++    let head = [mario[0] + dir[0] * 20.0, mario[1] + EYES, mario[2] + dir[2] * 20.0];
++    let (from, to) = (read(system, camera + 0x14), read(system, camera + 0x20));
++    write(system, camera + 0x14, std::array::from_fn(|i| from[i] + (head[i] - from[i]) * ease));
++    write(system, camera + 0x20, std::array::from_fn(|i| to[i] + (head[i] + dir[i] * 500.0 - to[i]) * ease));
++    Some(())
++}
++
 +fn follow(system: &mut System, state: &mut FreeCamera) -> Option<()> {
 +    let actor = odyssey::actor(system)?;
 +    let (block, ground, _) = odyssey::player(system)?;
@@ -2261,7 +2399,7 @@ index 0000000..fe65012
 +            log::info!("free camera: {name:?}, a {table:06X}");
 +            state.seen.clone_from(&name);
 +        }
-+        if !playing(&name) || system.memory.read32(table + 4 * (FUNCTIONS - 1)) >> 20 == 0 {
++        if !(playing(&name) || state.waits && name == SCROLLS) || system.memory.read32(table + 4 * (FUNCTIONS - 1)) >> 20 == 0 {
 +            state.waited = 0;
 +            return None;
 +        }
@@ -2369,6 +2507,42 @@ index 0000000..fe65012
 +            break;
 +        }
 +    }
++    // a wall right behind it that stays, like on the ledges round a tower: it swings to the nearest side w/ room, unless the
++    // player is turning it
++    state.tight = if best.0 > 0 && state.rest > 30 && !state.fight && state.front.is_none() { state.tight + 1 } else { 0 };
++    if state.tight % TIGHT == TIGHT - 1 {
++        let (own, here) = (state.yaw, best.1);
++        let mut side = None;
++        for step in 1..=9 {
++            for off in [step as f32, -(step as f32)].map(|step| step * 0.35) {
++                state.yaw = own + off;
++                let away = state.away(state.tilt);
++                let long = length(away);
++                let room = state.room(system, collider, away) * long;
++                if side.is_none() && room > here * 1.2 && room > long * 0.75 {
++                    side = Some(own + off);
++                }
++            }
++            if side.is_some() {
++                break;
++            }
++        }
++        state.yaw = own;
++        if let Some(side) = side {
++            log::debug!("free camera: no room behind Mario, swings {:.0} degrees", (side - own).to_degrees());
++            state.swing = Some(side);
++        }
++    }
++    if state.rest == 0 || state.fight {
++        state.swing = None;
++    }
++    if let Some(side) = state.swing {
++        let off = between(state.yaw, side);
++        state.yaw += (off * 0.07).clamp(-TURN, TURN);
++        if off.abs() < 0.03 {
++            state.swing = None;
++        }
++    }
 +    let goal = best.0 as f32 * RISE;
 +    state.lifted += (goal - state.lifted) * if goal > state.lifted { 0.15 } else { 0.04 };
 +    let away = state.away(state.tilt + state.lifted);
@@ -2386,10 +2560,10 @@ index 0000000..fe65012
 +}
 diff --git a/crates/zakuro-core/src/gates.rs b/crates/zakuro-core/src/gates.rs
 new file mode 100644
-index 0000000..0117716
+index 0000000..a6b48db
 --- /dev/null
 +++ b/crates/zakuro-core/src/gates.rs
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,119 @@
 +//! Super Mario 3D Land (European build): some levels only open w/ enough Star Medals. W/ this, enough Power Moons do it too:
 +//! either one is enough, as the player likes. The game's own list of levels says how many each needs, and that number goes
 +//! to none while there are enough moons. The save isn't touched.
@@ -2402,12 +2576,21 @@ index 0000000..0117716
 +const GAME: u32 = 0x0042_F264;
 +const LIST: (u32, u32) = (0xC, 0x38);
 +const NEEDS: u32 = 0x10;
++/// what a level is: 0 for the ones with a number
++const KIND: u32 = 0;
++/// from the game's own things to the world the map shows: an object that starts like this, and the number in it
++const WORLD: ([u32; 4], u32, u32) = ([0xC, 0x18, 0xCC, 0x88], 0x003D_059C, 4);
 +
 +#[derive(Debug, Clone, Default)]
 +pub struct Gates {
 +    pub enabled: bool,
 +    /// the levels w/ a gate, and how many it needs
 +    gates: Vec<(u32, u32)>,
++    /// and which those are: the world, the level's name on the map, and the number
++    names: Vec<(u32, String, u32)>,
++    /// the world the map shows
++    world: Option<u32>,
++    moons: u32,
 +    list: u32,
 +    wait: u32,
 +}
@@ -2418,19 +2601,34 @@ index 0000000..0117716
 +        (self.list, self.wait) = (0, 0);
 +    }
 +
++    /// for the map: the gates of the world it shows, how many each needs, and the moons there are
++    pub fn here(&self) -> Option<Here> {
++        let world = self.world.filter(|_| self.enabled)?;
++        // the eighth has two parts
++        let part = |own: u32| if own == 8 { 7 } else { own };
++        let gates: Vec<_> = self.names.iter().filter(|(own, ..)| part(*own) == part(world)).map(|(_, name, needs)| (name.clone(), *needs)).collect();
++        (!gates.is_empty()).then_some(Here { gates, moons: self.moons })
++    }
++
 +    pub(crate) fn frame(&mut self, system: &mut System, (moons, all): (u32, usize)) {
 +        self.wait += 1;
++        self.moons = moons;
++        if self.wait % 6 == 0 && crate::odyssey::fits(system) {
++            let own = pointer(system, GAME).and_then(|at| WORLD.0.iter().try_fold(at, |at, next| pointer(system, at + next)));
++            self.world = own.filter(|&at| system.memory.mapping_at(at + WORLD.2).is_some() && system.memory.read32(at) == WORLD.1).map(|at| system.memory.read32(at + WORLD.2)).filter(|&world| world < 24);
++        }
 +        if self.wait % 30 != 1 || !crate::odyssey::fits(system) {
 +            return;
 +        }
 +        let Some(list) = pointer(system, GAME).and_then(|game| pointer(system, game + LIST.0)).and_then(|own| pointer(system, own + LIST.1)).and_then(|at| pointer(system, at)) else { return };
 +        if list != self.list {
-+            let Some(found) = find(system, list) else { return };
++            let Some((found, places)) = find(system, list) else { return };
 +            // a saved state w/ one open already: its number is known from before
 +            let known = std::mem::take(&mut self.gates);
 +            self.gates = found.into_iter().map(|(at, needs)| (at, if needs == 0 { known.iter().find(|(own, _)| *own == at).map_or(0, |(_, needs)| *needs) } else { needs })).filter(|(_, needs)| *needs > 0).collect();
 +            self.list = list;
-+            log::info!("gates: {:?}", self.gates.iter().map(|(_, needs)| needs).collect::<Vec<_>>());
++            self.names = self.gates.iter().map(|&(at, needs)| (places.iter().find(|(own, ..)| *own == at), needs)).filter_map(|(place, needs)| place.map(|(_, world, level)| (*world, level.clone(), needs))).collect();
++            log::info!("gates (world, level, needs): {:?}", self.names);
 +        }
 +        for &(at, needs) in &self.gates {
 +            let now = if self.enabled && moons >= needs.min(all as u32) { 0 } else { needs };
@@ -2442,25 +2640,48 @@ index 0000000..0117716
 +    }
 +}
 +
++/// what the world map shows for the world it's on
++#[derive(Debug, Clone, Default)]
++pub struct Here {
++    pub gates: Vec<(String, u32)>,
++    pub moons: u32,
++}
++
++/// a level's name like on the map: 3-5, S1-Castle
++fn named(world: u32, level: Option<u32>) -> String {
++    let world = match world {
++        0..=7 => (world + 1).to_string(),
++        8 => "8".into(),
++        _ => format!("S{}", world - 8),
++    };
++    level.map_or_else(|| format!("{world}-Castle"), |level| format!("{world}-{level}"))
++}
++
 +/// every level in the list w/ what it needs, or nothing when that isn't the list
-+fn find(system: &mut System, list: u32) -> Option<Vec<(u32, u32)>> {
++fn find(system: &mut System, list: u32) -> Option<(Vec<(u32, u32)>, Vec<(u32, u32, String)>)> {
 +    let (worlds, count) = (pointer(system, list)?, system.memory.read32(list + 4));
-+    let mut found = Vec::new();
-+    for world in 0..(8..=24).contains(&count).then_some(count)? {
-+        let world = pointer(system, worlds + 4 * world)?;
++    let (mut found, mut places, mut numbered) = (Vec::new(), Vec::new(), 0);
++    for number in 0..(8..=24).contains(&count).then_some(count)? {
++        let world = pointer(system, worlds + 4 * number)?;
 +        let (levels, count) = (pointer(system, world)?, system.memory.read32(world + 4));
++        if number != 8 {
++            numbered = 0;
++        }
 +        for level in 0..(count <= 24).then_some(count)? {
-+            let Some(level) = pointer(system, levels + 4 * level) else { continue };
-+            let needs = system.memory.read32(level + NEEDS);
++            let Some(at) = pointer(system, levels + 4 * level) else { continue };
++            let needs = system.memory.read32(at + NEEDS);
++            let plain = system.memory.read32(at + KIND) == 0;
++            numbered += u32::from(plain);
 +            if needs > 400 && needs != u32::MAX {
 +                return None;
 +            }
 +            if needs != u32::MAX {
-+                found.push((level + NEEDS, needs));
++                found.push((at + NEEDS, needs));
++                places.push((at + NEEDS, number, named(number, plain.then_some(numbered))));
 +            }
 +        }
 +    }
-+    (found.len() > 50).then_some(found)
++    (found.len() > 50).then_some((found, places))
 +}
 diff --git a/crates/zakuro-core/src/ghost.rs b/crates/zakuro-core/src/ghost.rs
 new file mode 100644
@@ -2863,6 +3084,131 @@ index 0000000..abba785
 +pub fn next(system: &mut System, figure: u32) -> u32 {
 +    let next = if figure < 8 { system.memory.read32(NEXT + 4 * figure) } else { 0 };
 +    if next < 8 { next } else { 0 }
++}
+diff --git a/crates/zakuro-core/src/hold.rs b/crates/zakuro-core/src/hold.rs
+new file mode 100644
+index 0000000..ccf3ccd
+--- /dev/null
++++ b/crates/zakuro-core/src/hold.rs
+@@ -0,0 +1,119 @@
++//! Super Mario 3D Land (European build): while Mario shows a Power Moon the level waits for him, like in Odyssey: enemies,
++//! platforms and what scrolls stand still, and so does the clock. Everything in a level takes its step through the same entry
++//! of its table; for that time the entry leads to a few instructions that let only Mario, Cappy and the moon through.
++
++use crate::odyssey::pointer;
++use crate::System;
++use zakuro_cpu::Bus;
++
++/// the step nearly everything in a level takes, and how it begins
++const STEP: u32 = 0x0026_DF44;
++const STEP_STARTS: u32 = 0xE92D_4010;
++/// where the tables are
++const TABLES: (u32, u32) = (0x003C_0000, 0x003E_0000);
++/// from the application to the level's clock, and what's left on it
++const CLOCK: [u32; 5] = [0x10, 0x30, 0xC, 0x4C, 0x34];
++const LEFT: u32 = 0x18;
++/// at the end of the list or not in it: back. In it: on to the real one
++const ONLY: [u32; 8] = [0xE28F_1018, 0xE491_2004, 0xE352_0000, 0x012F_FF1E, 0xE152_0000, 0x1AFF_FFFA, 0xE51F_F004, STEP];
++/// in Mario: the nearest thing worth looking at
++const SEES: u32 = 0x124;
++const MOST: usize = 24;
++
++#[derive(Default)]
++pub struct Hold {
++    slots: Vec<u32>,
++    page: u32,
++    on: bool,
++    /// a state came in, maybe one from the middle of it
++    anew: bool,
++    left: Option<u32>,
++}
++
++impl Hold {
++    /// after a saved state: the tables are what they were then, they're looked at anew
++    pub(crate) fn loaded(&mut self) {
++        *self = Hold { anew: true, ..Default::default() };
++    }
++}
++
++fn clock(system: &mut System) -> Option<u32> {
++    let mut at = pointer(system, crate::odyssey::APPLICATION)?;
++    for step in CLOCK {
++        at = pointer(system, at + step)?;
++    }
++    system.memory.mapping_at(at + LEFT).map(|_| at + LEFT)
++}
++
++fn page(system: &mut System, hold: &mut Hold) -> bool {
++    if hold.page == 0 || system.memory.mapping_at(hold.page).is_none() {
++        let Some(block) = system.memory.phys.allocate_top(crate::memory::MemoryRegion::System, 0x1000) else {
++            hold.page = 0;
++            return false;
++        };
++        hold.page = system.kernel.linear_base + (block.addr - zakuro_common::memory_map::FCRAM_PADDR);
++        system.memory.map(hold.page, block.addr, 0x1000, crate::memory::Permission::RW, crate::memory::MemoryState::Continuous);
++    }
++    true
++}
++
++/// once a frame, after the moons
++pub fn run(system: &mut System) {
++    if !crate::odyssey::fits(system) {
++        return;
++    }
++    let mut hold = std::mem::take(&mut system.hold);
++    if std::mem::take(&mut hold.anew) {
++        // the entries that lead to those instructions, wherever they were then
++        let ours = |system: &mut System, to: u32| to & 3 == 0 && system.memory.mapping_at(to).is_some() && (0..4).all(|i| system.memory.read32(to + 4 * i) == ONLY[i as usize]);
++        let found: Vec<u32> = (TABLES.0..TABLES.1).step_by(4).filter(|&at| {
++            let to = system.memory.read32(at);
++            to >= 0x0800_0000 && ours(system, to)
++        }).collect();
++        if !found.is_empty() {
++            log::info!("hold: a state from the middle of it, {} kinds of things", found.len());
++            // all of them again, the ones it knows and these are the same
++            (hold.slots, hold.on) = (found, true);
++        }
++    }
++    let wants = system.odyssey.wins().is_some() || system.moons.count().is_some_and(|count| count.alone());
++    if wants && hold.slots.is_empty() && system.memory.read32(STEP) == STEP_STARTS {
++        hold.slots = (TABLES.0..TABLES.1).step_by(4).filter(|&at| system.memory.read32(at) == STEP).collect();
++    }
++    if wants && !hold.slots.is_empty() && page(system, &mut hold) {
++        let mut free = crate::odyssey::own(system);
++        free.extend(system.moons.actors());
++        free.truncate(MOST);
++        for (i, word) in ONLY.into_iter().chain(free).chain([0]).enumerate() {
++            system.memory.write32(hold.page + i as u32 * 4, word);
++        }
++        if !hold.on {
++            log::debug!("hold: the level waits, {} kinds of things", hold.slots.len());
++            for &slot in &hold.slots {
++                system.memory.write32_privileged(slot, hold.page);
++            }
++            hold.on = true;
++        }
++        // nor does he turn his head to what's next to him
++        if let Some(actor) = crate::odyssey::actor(system).filter(|&actor| system.memory.mapping_at(actor + SEES).is_some()) {
++            system.memory.write32(actor + SEES, 0);
++        }
++        if let Some(clock) = clock(system) {
++            let now = system.memory.read32(clock);
++            let left = *hold.left.get_or_insert(now);
++            // only what it lost by itself comes back
++            if now < left && left - now < 60 {
++                system.memory.write32(clock, left);
++            } else {
++                hold.left = Some(now);
++            }
++        }
++    } else if hold.on {
++        for &slot in &hold.slots {
++            system.memory.write32_privileged(slot, STEP);
++        }
++        (hold.on, hold.left) = (false, None);
++        log::debug!("hold: the level goes on");
++    }
++    system.hold = hold;
 +}
 diff --git a/crates/zakuro-core/src/ledge.rs b/crates/zakuro-core/src/ledge.rs
 new file mode 100644
@@ -3552,10 +3898,10 @@ index 0000000..15b1f43
 +    }
 +}
 diff --git a/crates/zakuro-core/src/lib.rs b/crates/zakuro-core/src/lib.rs
-index 5f4504b..b197cd9 100644
+index 5f4504b..217e57d 100644
 --- a/crates/zakuro-core/src/lib.rs
 +++ b/crates/zakuro-core/src/lib.rs
-@@ -13,11 +13,41 @@ pub mod loader;
+@@ -13,11 +13,42 @@ pub mod loader;
  pub mod memory;
  pub mod microphone;
  pub mod mods;
@@ -3571,6 +3917,7 @@ index 5f4504b..b197cd9 100644
 +pub mod ghost;
 +pub mod snapshot;
 +pub mod shown;
++pub mod hold;
 +pub mod moons;
 +mod hits;
 +mod walls;
@@ -3597,7 +3944,7 @@ index 5f4504b..b197cd9 100644
  
  use std::collections::{BTreeMap, BTreeSet};
  
-@@ -54,6 +84,10 @@ pub struct Config {
+@@ -54,6 +85,10 @@ pub struct Config {
      pub hardware_renderer: bool,
      /// swap the title's textures for the texture pack in its mods folder, needs the host GPU
      pub texture_packs: bool,
@@ -3608,7 +3955,7 @@ index 5f4504b..b197cd9 100644
      /// the title's update CIA, whose code and data it runs
      pub update: Option<std::path::PathBuf>,
      /// the title's DLC CIAs
-@@ -95,6 +129,8 @@ impl Default for Config {
+@@ -95,6 +130,8 @@ impl Default for Config {
              data_dir: None,
              hardware_renderer: false,
              texture_packs: true,
@@ -3617,7 +3964,7 @@ index 5f4504b..b197cd9 100644
              update: None,
              dlc: Vec::new(),
              enhancements: std::collections::BTreeMap::new(),
-@@ -152,6 +188,34 @@ pub struct System {
+@@ -152,6 +189,35 @@ pub struct System {
      pub dlc: Vec<zakuro_fs::Dlc>,
      /// the title's cheats, from its file in the data folder
      pub cheats: Vec<cheats::Cheat>,
@@ -3630,6 +3977,7 @@ index 5f4504b..b197cd9 100644
 +    pub rooms: rooms::Rooms,
 +    pub gates: gates::Gates,
 +    pub moons: moons::Moons,
++    pub hold: hold::Hold,
 +    pub minimap: minimap::MiniMap,
 +    pub timer: timer::Timer,
 +    pub snapshot: snapshot::Snapshot,
@@ -3652,7 +4000,7 @@ index 5f4504b..b197cd9 100644
      pub config: Config,
  
      pub exited: bool,
-@@ -257,6 +321,24 @@ impl System {
+@@ -257,6 +323,25 @@ impl System {
              title: None,
              dlc: Vec::new(),
              cheats: Vec::new(),
@@ -3662,6 +4010,7 @@ index 5f4504b..b197cd9 100644
 +            rooms: Default::default(),
 +            gates: Default::default(),
 +            moons: Default::default(),
++            hold: Default::default(),
 +            minimap: Default::default(),
 +            timer: Default::default(),
 +            snapshot: Default::default(),
@@ -3677,13 +4026,16 @@ index 5f4504b..b197cd9 100644
              config,
              exited: false,
              broke: false,
-@@ -325,10 +407,46 @@ impl System {
+@@ -325,10 +410,50 @@ impl System {
      /// runs one frame of emulation
      pub fn run_frame(&mut self) -> FrameOutcome {
          // HID samples its inputs on its own, pressed or not
 +        let mut snapshot = std::mem::take(&mut self.snapshot);
 +        snapshot.frame(self);
 +        self.snapshot = snapshot;
++        if odyssey::fits(self) {
++            freecam::look(self);
++        }
          let input = self.services.hid.input;
          self.idle_interrupted(false);
          services::hid::update(self, input);
@@ -3719,12 +4071,13 @@ index 5f4504b..b197cd9 100644
 +            gates.frame(self, moons.total(self));
 +            self.gates = gates;
 +            self.moons = moons;
++            hold::run(self);
 +        }
 +        freecam::run(self);
          // run up to the boundary step() would end the frame at and end it here once,
          // not again when the next frame's first step sees it passed
          let deadline = self.next_frame_boundary;
-@@ -340,10 +458,63 @@ impl System {
+@@ -340,10 +465,63 @@ impl System {
              }
          }
          self.next_frame_boundary = self.cpu.cycles + CYCLES_PER_FRAME;
@@ -3788,7 +4141,7 @@ index 5f4504b..b197cd9 100644
      /// moves the machine one instr forward, doing any due scheduling first
      pub fn step(&mut self, deadline: Option<u64>) -> StepOutcome {
          if self.exited {
-@@ -1030,7 +1201,9 @@ impl System {
+@@ -1030,7 +1208,9 @@ impl System {
  
      /// stereo samples played since the last call, at AUDIO_SAMPLE_RATE
      pub fn take_audio(&mut self) -> Vec<[i16; 2]> {
@@ -3799,7 +4152,7 @@ index 5f4504b..b197cd9 100644
      }
  
      /// what the software keyboard asks for while a title waits on it
-@@ -1044,7 +1217,14 @@ impl System {
+@@ -1044,7 +1224,14 @@ impl System {
      }
  
      /// what the buttons, circle pad and touch screen are doing, HID reports it from the next frame on
@@ -4253,10 +4606,10 @@ index a5c9eaf..58a0e9f 100644
              dir.display(),
 diff --git a/crates/zakuro-core/src/moons.rs b/crates/zakuro-core/src/moons.rs
 new file mode 100644
-index 0000000..d070a56
+index 0000000..7d9a3c5
 --- /dev/null
 +++ b/crates/zakuro-core/src/moons.rs
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,459 @@
 +//! Power Moons in Super Mario 3D Land (European build): three to five in every level. They're things of the game's own kind that turn
 +//! by themselves, put into copies of the levels made from the player's own game, and look like the moons of the player's own
 +//! Odyssey. The game's files stay as they are, and without the moons it plays with those.
@@ -4448,6 +4801,11 @@ index 0000000..d070a56
 +    pub fn count(&self) -> Option<Count> {
 +        let bits = *self.found.as_ref()?.get(&Self::called(self.stage?)).unwrap_or(&0);
 +        (!self.away).then_some(Count { found: std::array::from_fn(|i| bits >> i & 1 == 1), of: SPOTS[self.stage?].spots.len(), taken: self.taken, name: self.taken.zip(self.stage).map(|((which, age), stage)| (SPOTS[stage].titles[which], SPOTS[stage].place, age)), signal: self.signal })
++    }
++
++    /// the things in the game that are the level's moons
++    pub(crate) fn actors(&self) -> Vec<u32> {
++        self.here.iter().flatten().map(|moon| moon.actor).collect()
 +    }
 +
 +    /// where those are that aren't taken yet, for the map
@@ -4839,10 +5197,10 @@ index 0000000..8d80c03
 +];
 diff --git a/crates/zakuro-core/src/odyssey.rs b/crates/zakuro-core/src/odyssey.rs
 new file mode 100644
-index 0000000..3d31936
+index 0000000..de39802
 --- /dev/null
 +++ b/crates/zakuro-core/src/odyssey.rs
-@@ -0,0 +1,3545 @@
+@@ -0,0 +1,3724 @@
 +//! Odyssey-style movement for Super Mario 3D Land (European build), an option that is off by default.
 +//! The game keeps Mario's position, direction and speed in one block, stepped 30 times a second. After a frame in which it
 +//! stepped, this changes the speed it left there. Nothing in the game's code changes, so turning it off is immediate.
@@ -4994,6 +5352,10 @@ index 0000000..3d31936
 +/// throwing in the air keeps him up for a moment
 +const AIR_THROW: Leap = Leap { rise: 12.0, gravity: 1.2, speed: 0.0, top: 14.0, hold: 0 };
 +const THROW_STEPS: u32 = 12;
++/// how long he turns round in the air when Cappy can't be thrown again
++const WHIRL_STEPS: u32 = 18;
++/// how long he lands out of a spinning pound
++const SETTLES: u32 = 17;
 +/// out of a ground pound, head first and down on the belly; then what he loses a step sliding, and the speed he gets up at
 +const DIVE: Leap = Leap { rise: 56.0, gravity: 8.0, speed: 40.0, top: 40.0, hold: 0 };
 +/// jumping out of a spin: high and slow to come down, and the drop when he crouches in it
@@ -5078,11 +5440,19 @@ index 0000000..3d31936
 +/// downhill it gains, up to a slope of 30 degrees, and uphill it loses half as much
 +const ROLL_HILL: f32 = 2.4;
 +const ROLL_MAX: f32 = 70.0;
++/// how far the stick turns a roll in a step, in radians: Odyssey's goes round 1.25 degrees in one of its frames
++const ROLL_TURN: f32 = 0.0436;
++const BROAD: u32 = 0xF08;
 +const NODES: u32 = 0x003C_C3F8;
 +/// the power-up whose attack throws something that comes back
 +const BOOMERANG: u32 = 4;
 +/// steps of Cappy's flight for which Mario has it
 +const LENT: u32 = 3;
++/// and for so many steps after that the game may still say he lost a power-up
++const RETURNED: u32 = 6;
++/// steps after which a throw the game hasn't begun isn't coming, w/ a Propeller Box on in the air: Cappy flies by himself
++const REFUSED: u32 = 8;
++const SLUNG: (f32, f32) = (45.0, 480.0);
 +/// from the speed block to the power-up Mario attacks with
 +const FIGURE: u32 = 0x9C;
 +/// the last of them
@@ -5129,6 +5499,10 @@ index 0000000..3d31936
 +    from: Option<f32>,
 +    /// thrown up or low over the ground, from where and which way
 +    path: Option<(bool, [f32; 3], (f32, f32))>,
++    /// the game wouldn't throw him: he flies all by himself
++    slung: bool,
++    /// steps he's back at Mario and the game doesn't take him, w/ a Propeller Box on
++    there: u32,
 +    /// he needs showing the way home
 +    home: bool,
 +    /// the enemy he was sent after, the game's object
@@ -5162,6 +5536,8 @@ index 0000000..3d31936
 +/// the leap that starts when the game goes from one move to another, both by the names of their animations
 +fn leap(from: &str, to: &str) -> Option<Leap> {
 +    match to {
++        // a note block or a trampoline throws him higher than a pound jump
++        "JumpNote" | "JumpTrampolineHigh" | "JumpTrampolineLow" => None,
 +        _ if from == "HipDropLand" && to.starts_with("Jump") => Some(POUND_JUMP),
 +        "JumpBroad" => Some(LONG_JUMP),
 +        "JumpBack" | "JumpBackHigh" => Some(BACKFLIP),
@@ -5184,6 +5560,8 @@ index 0000000..3d31936
 +    pub suits: bool,
 +    /// Cappy picks up coins and items
 +    pub collects: bool,
++    /// another press sends a Cappy who is out after the nearest enemy
++    pub homing: bool,
 +    /// Odyssey's health instead of power-ups and small Mario, w/ Odyssey's own animations
 +    pub hearts: bool,
 +    /// Power Moons in the levels: they have to be in `Config` when the game starts too
@@ -5204,7 +5582,7 @@ index 0000000..3d31936
 +
 +impl Default for Extras {
 +    fn default() -> Self {
-+        Extras { cappy: true, pipes: false, sounds: false, suits: false, collects: true, hearts: false, moons: false, buried: true, rescue: false, daredevil: false, floaty: false, captures: false, fast: false }
++        Extras { cappy: true, pipes: false, sounds: false, suits: false, collects: true, homing: false, hearts: false, moons: false, buried: true, rescue: false, daredevil: false, floaty: false, captures: false, fast: false }
 +    }
 +}
 +
@@ -5256,6 +5634,8 @@ index 0000000..3d31936
 +    drill: bool,
 +    /// steps left in which a jump out of its landing goes as high as one at full speed
 +    drilled: u32,
++    /// steps left of the landing out of it
++    settles: u32,
 +    /// which way he ran, and steps left in which a jump is a side flip after turning back
 +    way: (f32, f32),
 +    flip: u32,
@@ -5315,6 +5695,8 @@ index 0000000..3d31936
 +    /// one bounce off Cappy until the next landing, one throw in the air and one jump off a catch there
 +    bounced: bool,
 +    thrown: bool,
++    /// steps since he turned round in the air for a throw he can't do any more, 0 as long as he can
++    whirl: u32,
 +    caught: bool,
 +    /// steps since Cappy came back, and frames since the jump button was pressed
 +    since_catch: u32,
@@ -5358,6 +5740,8 @@ index 0000000..3d31936
 +    /// the game's count of the player's steps, and frames since it last went on: it stands still in menus
 +    count: u32,
 +    idle: u32,
++    /// steps since he gave the boomerang's suit back: the game notices a little later
++    returned: u32,
 +    /// which of Y and X were down a frame ago: one can hold Cappy while the other dives
 +    pressed: PadState,
 +}
@@ -5427,8 +5811,8 @@ index 0000000..3d31936
 +            return down - (PadState::START | PadState::SELECT);
 +        }
 +        let aims = if self.enabled && self.idle < 4 { PadState::UP | PadState::DOWN } else { PadState::empty() };
-+        // throwing and jumping at once in a roll only throws
-+        let cancels = self.name == "Rolling" && self.extras.cappy && down.intersects(PadState::Y | PadState::X);
++        // throwing and jumping at once in a roll only throws, and jumping alone is a long jump of ours
++        let cancels = self.name == "Rolling";
 +        let jumps = if self.enabled && self.idle < 4 && (self.hush || cancels) { PadState::A | PadState::B } else { PadState::empty() };
 +        let throws = if self.enabled && self.late > 0 { PadState::Y | PadState::X } else if self.enabled && self.suited && self.cap.is_none() && self.idle < 4 { PadState::X } else { PadState::empty() };
 +        let crouch = if self.enabled && self.veil && self.idle < 4 { CROUCH } else { PadState::empty() };
@@ -5598,7 +5982,7 @@ index 0000000..3d31936
 +    ("SquatEnd", "SquatEnd", Long::Own),
 +    ("SquatWait", "SquatWait", Long::Odyssey),
 +    ("SquatWalk", "SquatWalk", Long::Own),
-+    ("Rolling", "Rolling", Long::Rounds(5.0)),
++    ("Rolling", "Rolling", Long::Rounds(3.0)),
 +    ("HipDropStart", "HipDropStart", Long::Own),
 +    ("HipDrop", "HipDrop", Long::Own),
 +    ("HipDropLand", "HipDropLand", Long::Own),
@@ -5649,9 +6033,9 @@ index 0000000..3d31936
 +    ("SquarePoleFall", "PoleFall", Long::Own),
 +    ("SquarePoleTurnL", "PoleTurn", Long::Own),
 +    ("SquarePoleTurnR", "PoleTurn", Long::Own),
-+    ("RollingAir", "Rolling", Long::Rounds(3.0)),
-+    ("RollingAirShort", "Rolling", Long::Rounds(2.0)),
-+    ("RollingShort", "Rolling", Long::Rounds(2.0)),
++    ("RollingAir", "Rolling", Long::Rounds(2.0)),
++    ("RollingAirShort", "Rolling", Long::Rounds(1.0)),
++    ("RollingShort", "Rolling", Long::Rounds(1.0)),
 +];
 +
 +/// what he does when he's left standing, one after the other, and how many times each before the next
@@ -5665,7 +6049,7 @@ index 0000000..3d31936
 +/// steps on the ground after which the next long jump is a first one again
 +const BROAD_STEPS: u32 = 8;
 +/// the clips here that have a real one
-+const SHOWN: [(&str, &str, bool); 52] = [
++const SHOWN: [(&str, &str, bool); 54] = [
 +    ("BubbleStart", "TractorBubbleStart", false),
 +    ("BubbleWait", "TractorBubbleWait", true),
 +    ("BubbleEnd", "TractorBubbleEnd", false),
@@ -5707,6 +6091,8 @@ index 0000000..3d31936
 +    ("ThrowLeft", "SpinCapStartLeft", false),
 +    ("ThrowRight", "SpinCapStartRight", false),
 +    ("ThrowAir", "SpinCapAirStart", false),
++    ("Whirl", "SpinSeparate", false),
++    ("DrillLand", "LandDownFall", false),
 +    ("ThrowUp", "SpinCapStartDoubleUp", false),
 +    ("ThrowDown", "SpinCapStartDoubleDown", false),
 +    ("Slide", "HeadSliding", true),
@@ -5913,7 +6299,7 @@ index 0000000..3d31936
 +impl Odyssey {
 +    /// Mario has the boomerang's suit for a throw, or just gave it back
 +    pub(crate) fn borrows(&self) -> bool {
-+        self.cap.as_ref().is_some_and(|cap| cap.flying <= LENT + 1)
++        self.cap.as_ref().is_some_and(|cap| cap.flying <= LENT + 1) || self.returned > 0
 +    }
 +}
 +
@@ -6126,7 +6512,7 @@ index 0000000..3d31936
 +    let cancels = calls && jumps && state.grounded && state.name == "Rolling";
 +    // a ball in the air, over an edge: every way out of a jump gets him out of it
 +    let ball = !state.grounded && state.name.starts_with("Rolling");
-+    let low = ["Squat", "Rolling", "HipDrop", "SwimHipDrop", "SwimLand", "SwimSquat", "SwimDie", "Pole", "WallHit", "Damage", "Reaction", "Dead"].iter().any(|move_| state.name.starts_with(move_));
++    let low = ["Squat", "Rolling", "HipDrop", "SwimHipDrop", "SwimLand", "SwimSquat", "SwimDie", "Pole", "WallHit", "Damage", "Reaction", "Dead", "Cannon", "Dokan"].iter().any(|move_| state.name.starts_with(move_));
 +    state.wanted = if calls && state.cap.is_some() && !low && !state.dive { WANTS } else { state.wanted.saturating_sub(1) };
 +    let press_ = press;
 +    let press = calls || state.wanted > 0 && state.cap.is_none();
@@ -6144,6 +6530,13 @@ index 0000000..3d31936
 +                // the game lets a boomerang go in the air once, and forgets to allow the next when it's not the suit he lands in
 +                if let Some(throws) = pointer(system, ground - GROUND + THROWS_AT).filter(|&throws| system.memory.read32(throws + 0x50) == THROWS_KIND) {
 +                    system.memory.write8(throws + MAY_THROW, 1);
++                }
++                // he turns to where the stick points and throws that way, also out of a backflip
++                if let Some((x, z)) = stick(system).filter(|(x, z)| x.hypot(*z) > 0.3) {
++                    let push = x.hypot(z);
++                    for (o, v) in [(0xC, x / push), (0x14, z / push)] {
++                        system.memory.write32(block + o, v.to_bits());
++                    }
 +                }
 +                state.thrown = true;
 +                state.leap = Some((AIR_THROW, AIR_THROW.rise, f32::from_bits(now[3]).hypot(f32::from_bits(now[5])).min(AIR_THROW.top)));
@@ -6191,6 +6584,23 @@ index 0000000..3d31936
 +            }
 +        }
 +    }
++    // no throw left in the air: he turns round on the spot, which keeps him up as long as a throw does
++    let whirls = calls && !threw && state.extras.cappy && state.thrown && state.whirl == 0 && !state.grounded && !low && !ball && !state.dive && !state.drill && state.idle < 3;
++    if whirls && !state.capture.on() && ["Jump", "Fall"].iter().any(|own| state.name.starts_with(own)) {
++        log::debug!("odyssey: turns round in the air");
++        if state.name == "JumpBroad" {
++            go(system, ground, FALL);
++        }
++        state.air = None;
++        state.leap = Some((AIR_THROW, AIR_THROW.rise, f32::from_bits(now[3]).hypot(f32::from_bits(now[5])).min(AIR_THROW.top)));
++        state.leapt = 0;
++        state.whirl = 1;
++        state.wanted = 0;
++        threw = true;
++        show(system, &mut state, "");
++        let turning = if state.real.is_some() { "Whirl" } else { "Spin" };
++        show(system, &mut state, turning);
++    }
 +    let press = press_;
 +    state.since_press = if press { 0 } else { state.since_press.saturating_add(1) };
 +    turn(system, &mut state);
@@ -6208,6 +6618,11 @@ index 0000000..3d31936
 +        state.leapt = 0;
 +        state.since_press = 99;
 +        show(system, &mut state, "Dive");
++    }
++    // the only jump out of a roll is a long one, with or without crouch
++    if state.since_jump == 0 && state.name == "Rolling" && state.grounded && !state.hush && go(system, ground, BROAD) {
++        log::debug!("odyssey: long jump out of a roll");
++        state.roll = None;
 +    }
 +    // a roll out of a pound, as long as crouch is held
 +    if state.since_press <= EARLY && state.pounded > 0 && state.grounded && !state.dive && !state.drill && system.services.hid.input.buttons.intersects(CROUCH) && ["HipDropLand", "Land", "Squat", "Move", "Wait"].iter().any(|own| state.name.starts_with(own)) && go(system, ground, ROLL) {
@@ -6249,6 +6664,24 @@ index 0000000..3d31936
 +    // Cappy goes by the game's steps, Mario may stand still while he flies
 +    let count = system.memory.read32(ground - GROUND + COUNT);
 +    let stepped = count != state.count;
++    // the game's own landing begins a step later and ends what was shown before
++    if stepped && state.settles > 0 {
++        state.settles -= 1;
++        if state.settles + 1 == SETTLES {
++            puff(system, &state, "HipDropLand");
++        }
++    }
++    if state.shown == "DrillLand" && stepped {
++        if state.settles == 0 || !["Fall", "Land", "Squat", "Wait"].iter().any(|own| state.name.starts_with(own)) || !state.grounded && state.settles + 2 < SETTLES {
++            show(system, &mut state, "");
++        }
++    }
++    if state.whirl > 0 && stepped {
++        state.whirl += 1;
++        if state.whirl == WHIRL_STEPS && matches!(state.shown, "Whirl" | "Spin") {
++            show(system, &mut state, "");
++        }
++    }
 +    if stepped {
 +        state.pounded = if state.name == "HipDrop" { POUND_ROLL } else { state.pounded.saturating_sub(1) };
 +        state.flip = state.flip.saturating_sub(1);
@@ -6256,6 +6689,16 @@ index 0000000..3d31936
 +    }
 +    state.count = count;
 +    state.idle = if stepped { 0 } else { state.idle.saturating_add(1) };
++    if stepped {
++        state.returned = state.returned.saturating_sub(1);
++    }
++    // the level is over in the middle of a throw: the game would keep the suit he only borrowed, and he'd wear it on the map
++    if state.idle >= 4 && system.memory.read32(block + FIGURE) == BOOMERANG {
++        if let Some(own) = state.cap.as_ref().filter(|cap| cap.flying < LENT).map(|cap| cap.own) {
++            system.memory.write32(block + FIGURE, own);
++            state.returned = RETURNED;
++        }
++    }
 +    // a text comes up: the game holds him where he is, but not his animation
 +    if state.idle == 8 && ["Spin", "SpinR"].contains(&state.shown) {
 +        state.spin = 0;
@@ -6350,7 +6793,8 @@ index 0000000..3d31936
 +            system.odyssey = state;
 +            return;
 +        }
-+        if stepped && state.hurt.is_some() && reel(system, &mut state, block, ground, name, &mut now) {
++        // knocked into a pit he's caught too
++        if stepped && state.hurt.is_some() && (rescue(system, &mut state, block, ground, name, &mut now) || reel(system, &mut state, block, ground, name, &mut now)) {
 +            system.odyssey = state;
 +            return;
 +        }
@@ -6429,6 +6873,7 @@ index 0000000..3d31936
 +        state.leapt = 0;
 +        state.bounced = !ground_ && !pops;
 +        state.thrown = false;
++        state.whirl = 0;
 +        state.dive = false;
 +        state.drill = false;
 +        // he comes back right after
@@ -6471,6 +6916,7 @@ index 0000000..3d31936
 +        state.leapt = 0;
 +        state.caught = true;
 +        state.thrown = false;
++        state.whirl = 0;
 +        state.since_catch = 99;
 +        show(system, &mut state, "");
 +        show(system, &mut state, "Catch");
@@ -6543,7 +6989,7 @@ index 0000000..3d31936
 +                let falls = if state.wise < 0.0 && state.real.is_some() { "SpinFallR" } else { "SpinFall" };
 +                show(system, &mut state, falls);
 +            }
-+            if matches!(state.shown, "Broad2" | "Broad3" | "Flip" | "SpinJump" | "JumpTurn" | "Catch" | "PoundJump" | "LedgeJump" | "Bounce" | "BounceAir" | "Spin" | "SpinR") && !["Fall", "Jump"].iter().any(|own| name.starts_with(own)) && !(state.shown.starts_with("Spin") && state.shown.len() < 6 && ["Move", "Wait", "Turn", "Brake"].contains(&name.as_str())) && !state.drill {
++            if matches!(state.shown, "Broad2" | "Broad3" | "Flip" | "SpinJump" | "JumpTurn" | "Catch" | "Whirl" | "PoundJump" | "LedgeJump" | "Bounce" | "BounceAir" | "Spin" | "SpinR") && !["Fall", "Jump"].iter().any(|own| name.starts_with(own)) && !(state.shown.starts_with("Spin") && state.shown.len() < 6 && ["Move", "Wait", "Turn", "Brake"].contains(&name.as_str())) && !state.drill {
 +                show(system, &mut state, "");
 +                state.spin = 0;
 +            }
@@ -6571,16 +7017,24 @@ index 0000000..3d31936
 +        }
 +        state.swim.over();
 +        if grounded && vy < 5.0 {
++            let mut drills = false;
 +            state.leap = None;
 +            if state.drill {
 +                log::debug!("odyssey: down out of a spin");
-+                puff(system, &state, "LandStiffen");
 +                state.drilled = DRILL_STEPS;
++                drills = true;
 +                state.pounded = POUND_ROLL;
 +            }
 +            state.drill = false;
-+            if matches!(state.shown, "Broad2" | "Broad3" | "Flip" | "SpinJump" | "JumpTurn" | "Catch" | "PoundJump" | "LedgeJump" | "Bounce" | "BounceAir" | "SpinFall" | "SpinFallR") || matches!(state.shown, "Spin" | "SpinR") && state.spin == 0 {
++            if matches!(state.shown, "Broad2" | "Broad3" | "Flip" | "SpinJump" | "JumpTurn" | "Catch" | "Whirl" | "PoundJump" | "LedgeJump" | "Bounce" | "BounceAir" | "SpinFall" | "SpinFallR") || matches!(state.shown, "Spin" | "SpinR") && state.spin == 0 {
 +                show(system, &mut state, "");
++            }
++            // he lands out of it in his own way, until he does something else
++            if drills {
++                state.settles = SETTLES;
++                if state.real.is_some() {
++                    show(system, &mut state, "DrillLand");
++                }
 +            }
 +            if state.dive {
 +                // Odyssey has no slide: with crouch held it goes on as a roll, with the stick he runs on at that speed, else he stops
@@ -6626,6 +7080,7 @@ index 0000000..3d31936
 +        if grounded {
 +            state.bounced = false;
 +            state.thrown = false;
++            state.whirl = 0;
 +            state.caught = false;
 +        }
 +        if state.dive && !grounded == !state.grounded {
@@ -6841,11 +7296,18 @@ index 0000000..3d31936
 +            // thrown up by something else, the game's strength stays
 +            if state.since_jump <= EARLY && vy < 45.0 {
 +                let over = vx.hypot(vz).max(state.run);
-+                let mut leap = [FIRST_JUMP, SECOND_JUMP, THIRD_JUMP][state.jump];
-+                if state.jump == 0 {
-+                    leap.rise += (FIRST_RISE - leap.rise) * if state.drilled > 0 { 1.0 } else { ((over - 10.0) / 19.0).clamp(0.0, 1.0) };
++                // out of a spin's pound he jumps as high as out of any other
++                let high = state.drilled > 0;
++                if high {
++                    state.jump = 0;
 +                }
-+                if state.jump == 2 {
++                let mut leap = if high { POUND_JUMP } else { [FIRST_JUMP, SECOND_JUMP, THIRD_JUMP][state.jump] };
++                if state.jump == 0 && !high {
++                    leap.rise += (FIRST_RISE - leap.rise) * ((over - 10.0) / 19.0).clamp(0.0, 1.0);
++                }
++                if high {
++                    show(system, &mut state, "PoundJump");
++                } else if state.jump == 2 {
 +                    show(system, &mut state, "Flip");
 +                } else if state.name.starts_with("Jump3") || state.jump == 0 && state.name.starts_with("Jump2") {
 +                    // the game counts jumps in one spot too, Odyssey doesn't: a jump like any other
@@ -6857,8 +7319,10 @@ index 0000000..3d31936
 +                state.leapt = 1;
 +                // the game's own first step is that much smaller
 +                state.owed = 4.5;
-+                state.leap = Some((leap, leap.rise, over));
-+                vy = leap.rise;
++                // the first step's pull is in that already
++                let rise = leap.rise - if high { 7.2 } else { 0.0 };
++                state.leap = Some((leap, rise, over));
++                vy = rise;
 +                system.memory.write32(block + 0x28, vy.to_bits());
 +                now[4] = vy.to_bits();
 +            }
@@ -6900,14 +7364,27 @@ index 0000000..3d31936
 +                if starts {
 +                    hop(system, &mut state);
 +                }
++                // three turns are the game's whole roll: on with it before he gets up, a turn ends just there
++                if steps > 0 && steps % 24 == 0 && state.crouching && fast > ROLL_MIN {
++                    go(system, ground, ROLL);
++                }
 +                let down = (f32::from_bits(state.last[1]) - f32::from_bits(now[1])).atan2(speed).to_degrees() / 30.0;
 +                let down = down.clamp(-1.0, 1.0);
 +                fast = (fast * ROLL_KEEP + ROLL_HILL * if down > 0.0 { down } else { down * 0.5 }).min(ROLL_MAX);
 +                state.roll = Some((fast, steps + 1));
 +            }
 +            state.run = fast;
-+            for (i, v) in [(3usize, vx), (5, vz)] {
-+                now[i] = (v / speed * fast).to_bits();
++            let mut way = (vx / speed, vz / speed);
++            if let Some(to) = stick(system) {
++                let off = (way.0 * to.1 - way.1 * to.0).atan2(way.0 * to.0 + way.1 * to.1);
++                let (sin, cos) = off.clamp(-ROLL_TURN, ROLL_TURN).sin_cos();
++                way = (way.0 * cos - way.1 * sin, way.0 * sin + way.1 * cos);
++                for (o, v) in [(0xC, way.0), (0x14, way.1)] {
++                    system.memory.write32(block + o, v.to_bits());
++                }
++            }
++            for (i, v) in [(3usize, way.0), (5, way.1)] {
++                now[i] = (v * fast).to_bits();
 +                system.memory.write32(block + [0, 4, 8, 0x24, 0x28, 0x2C][i], now[i]);
 +            }
 +        }
@@ -7113,9 +7590,9 @@ index 0000000..3d31936
 +    let at = [read[0], read[1], read[2]];
 +    let stands = system.memory.read8(ground) == 1;
 +    let free = ["Wait", "Move", "Run", "Walk", "Jump", "Fall", "Land", "Dash", "Brake", "Turn", "Squat", "Trample", "Boomerang", "Throw", "Hip"].iter().any(|own| move_.starts_with(own));
-+    // one that swims is no use on land, all others none in the water
++    // one that swims only hops on land, all others are no use in the water
 +    let wet = move_.starts_with("Swim");
-+    let free = if capture.on() && !capture.dives() { if capture.kind().way == Way::Swims { wet } else { free } } else { free || wet };
++    let free = if capture.on() && !capture.dives() { if capture.kind().way == Way::Swims { wet || free } else { free } } else { free || wet };
 +    // creatures don't hold on to walls
 +    let wall = capture.on() && !capture.dives() && move_.starts_with("Wall");
 +    let calm = (free || wall) && state.hurt.is_none() && state.won.is_none() && !state.rescue.flies() && !state.pipes.crouch();
@@ -7152,7 +7629,8 @@ index 0000000..3d31936
 +    }
 +    // a pit takes the creature, not him: he's himself again b4, for the bubble or the game to go on as ever
 +    page(system, state);
-+    let pit = !stands && read[4] < -8.0 && !capture.dives() && crate::rescue::Rescue::deadly(system, state.page, at);
++    let collider = system.memory.read32(ground - GROUND + 8);
++    let pit = !stands && read[4] < -8.0 && !capture.dives() && state.rescue.lost(system, state.page, collider, at);
 +    if stands && !capture.dives() && state.extras.rescue && !state.extras.daredevil {
 +        let collider = system.memory.read32(ground - GROUND + 8);
 +        state.rescue.know(system, collider);
@@ -7206,6 +7684,17 @@ index 0000000..3d31936
 +        let to = stick(system).unwrap_or_default();
 +        let pushed = to.0.hypot(to.1).min(1.0);
 +        match kind.way {
++            Way::Swims if !wet => {
++                // out of the water it flounders along
++                let pace = pace * FLOUNDERS;
++                if fast > pace {
++                    (speed[0], speed[2]) = (speed[0] / fast * pace, speed[2] / fast * pace);
++                }
++                if stands && fast > 2.0 {
++                    speed[1] = HOPS;
++                }
++                capture.glide = speed;
++            }
 +            Way::Walks | Way::Flaps => {
 +                if fast > pace {
 +                    (speed[0], speed[2]) = (speed[0] / fast * pace, speed[2] / fast * pace);
@@ -7282,6 +7771,12 @@ index 0000000..3d31936
 +    true
 +}
 +
++/// everything there is in the level, its class and where it is, for tests
++pub fn everything(system: &mut System) -> Vec<(u32, u32, [f32; 3])> {
++    let all = crate::pipes::actors(system);
++    all.into_iter().filter_map(|one| Some((one, system.memory.read32(one), crate::pipes::place(system, one)?))).collect()
++}
++
 +/// where everything of one of the game's classes is, for tests
 +pub fn places(system: &mut System, class: u32) -> Vec<[f32; 3]> {
 +    let mut all = crate::pipes::actors(system);
@@ -7316,6 +7811,9 @@ index 0000000..3d31936
 +
 +/// steps in which nothing hurts him after he gets out of a creature, as long as that one is dazed
 +const SPARED: u32 = 45;
++/// a captured Cheep Cheep on land: how much of its pace is left, and how it hops along
++const FLOUNDERS: f32 = 0.45;
++const HOPS: f32 = 15.0;
 +/// steps he shows it: 3.5 seconds in Odyssey, w/ the world standing still
 +const WON_STEPS: u32 = 105;
 +/// how far over his hand it is
@@ -7353,7 +7851,12 @@ index 0000000..3d31936
 +/// one of the game's own puffs of particles where Mario is, by its name in the game's list
 +fn puff(system: &mut System, state: &Odyssey, name: &str) {
 +    let Some(actor) = actor(system) else { return };
-+    emit(system, state.page, actor, name);
++    // his dust and streaks belong to the suit he has on, the hits to himself
++    let suit = player(system).and_then(|(_, _, at)| models(system, at - 0x38).last().copied());
++    match suit.filter(|&suit| system.memory.mapping_at(suit + 4).is_some() && (0x10_0000..0x40_0000).contains(&system.memory.read32(suit + 4))) {
++        Some(suit) if name != "Appear" => emit(system, state.page, suit, name),
++        _ => emit(system, state.page, actor, name),
++    }
 +}
 +
 +/// the same from anything in the game that has it
@@ -7423,6 +7926,7 @@ index 0000000..3d31936
 +
 +/// a hit: he loses what he has on, or his life, and is thrown back
 +fn hurt(system: &mut System, state: &mut Odyssey, block: u32, ground: u32, name: u32) {
++    system.rumble.hit();
 +    let player = ground - GROUND;
 +    let own = state.cap.as_ref().map_or_else(|| system.memory.read32(block + FIGURE), |cap| cap.own);
 +    let hearts = state.extras.hearts;
@@ -7567,18 +8071,23 @@ index 0000000..3d31936
 +    let at = [now[0], now[1], now[2]].map(f32::from_bits);
 +    let move_ = called(system, name);
 +    if !state.rescue.flies() {
-+        let free = ["Fall", "Jump", "Hip", "WallSlide", "WallKeep", "Rolling", "Boomerang", "Throw", "Damage", "Land", "Dash", "Move", "Run", "Trample"].iter().any(|own| move_.starts_with(own));
++        // out of any fall, also a jump off a tree's top or a wall: only not where the game has something else in mind for him
++        let free = !["Goal", "Die", "Dead", "Dokan", "Demo", "Door", "PoleGoal", "Cannon", "Warp", "Swim"].iter().any(|own| move_.starts_with(own));
 +        let calm = ["Wait", "Move", "Run", "Walk", "Dash", "Squat", "Turn", "Brake", "Land"].iter().any(|own| move_.starts_with(own));
 +        if grounded && calm {
 +            let collider = system.memory.read32(ground - GROUND + 8);
 +            state.rescue.know(system, collider);
++        }
++        if grounded && calm {
++            state.rescue.begins(at);
 +        }
 +        state.rescue.stands(at, grounded && calm && !state.ledge.holds());
 +        if grounded || !free || f32::from_bits(now[4]) > -8.0 || state.won.is_some() {
 +            return false;
 +        }
 +        page(system, state);
-+        if !Rescue::deadly(system, state.page, at) {
++        let collider = system.memory.read32(ground - GROUND + 8);
++        if !state.rescue.lost(system, state.page, collider, at) {
 +            return false;
 +        }
 +        // the last of his health isn't enough
@@ -7587,13 +8096,13 @@ index 0000000..3d31936
 +        if hearts && state.hearts.health().left <= 1 || !hearts && own == 1 {
 +            return false;
 +        }
-+        let collider = system.memory.read32(ground - GROUND + 8);
 +        let mut rescue = std::mem::take(&mut state.rescue);
-+        let caught = rescue.catch(system, collider, at);
++        let caught = rescue.catch(system, state.page, collider, at);
 +        state.rescue = rescue;
 +        if !caught {
 +            return false;
 +        }
++        system.rumble.hit();
 +        if hearts {
 +            state.hearts.hit();
 +        } else {
@@ -7644,7 +8153,7 @@ index 0000000..3d31936
 +    state.run = 0.0;
 +    state.grounded = false;
 +    state.since_landing = 0;
-+    (state.bounced, state.thrown, state.caught) = (false, false, false);
++    (state.bounced, state.thrown, state.caught, state.whirl) = (false, false, false, 0);
 +    state.last = *now;
 +    cap(system, state, block, 0.0, false);
 +    true
@@ -7678,7 +8187,7 @@ index 0000000..3d31936
 +            return false;
 +        }
 +        (state.leap, state.air, state.roll, state.spin, state.run) = (None, None, None, 0, 0.0);
-+        (state.bounced, state.thrown, state.caught) = (false, false, false);
++        (state.bounced, state.thrown, state.caught, state.whirl) = (false, false, false, 0);
 +    } else if !["Land", "Wait", "Move", "Fall", "Turn", "Squat", "Walk", "Run", "Jump", "Area", "WallSlide", "WallKeep"].iter().any(|own| name.starts_with(own)) {
 +        log::debug!("odyssey: off the edge, {name}");
 +        state.ledge.forget();
@@ -7913,13 +8422,26 @@ index 0000000..3d31936
 +    log::trace!("odyssey: cap step {} at {now:.0?}, {far:.0} out, held {}, phase {phase:X}", cap.steps, cap.held);
 +    // one that lay on the ground before is still in the hand
 +    cap.flew |= !matches!(phase, IDLE | LYING);
++    if cap.steps == REFUSED && phase == IDLE && !cap.flew && !cap.round && cap.own != BOOMERANG {
++        if let Some(keeper) = keeper {
++            log::debug!("odyssey: Cappy flies by himself, {}", state.name);
++            let front = [0xC, 0x14].map(|o| f32::from_bits(system.memory.read32(block + o)));
++            let long = front[0].hypot(front[1]).max(0.01);
++            (cap.path, cap.slung, cap.flew, cap.flying) = (Some((false, mario, (front[0] / long, front[1] / long))), true, true, LENT - 1);
++            system.memory.write32(keeper + 8, FLY);
++        }
++    }
 +    // back in the hand, or never thrown, and nothing out there may last for good
-+    if phase == IDLE && (cap.flew || cap.steps > if cap.round { 30 } else { 14 }) || cap.steps > 200 {
++    let back = cap.home && cap.held >= HOLD_STEPS && far < 30.0 && (now[1] - mario[1] - 45.0).abs() < 60.0;
++    cap.there = if back { cap.there + 1 } else { 0 };
++    let ignored = cap.there > 4;
++    if ignored || phase == IDLE && (cap.flew && (!cap.slung || cap.steps > REFUSED + 3) || cap.steps > if cap.round { 30 } else { 14 }) || cap.steps > 200 {
 +        if system.memory.read32(figure) == BOOMERANG {
++            state.returned = RETURNED;
 +            system.memory.write32(figure, cap.own);
 +        }
-+        if !cap.flew && system.memory.read32(PUT_AWAY) == 0xE92D_4010 {
-+            // brought for a throw that never came: away again
++        if (!cap.flew || ignored) && system.memory.read32(PUT_AWAY) == 0xE92D_4010 {
++            // brought for a throw that never came, or nobody takes him: away again
 +            let thrown = at - THROWN_AT;
 +            system.memory.write8(thrown + GONE, 0);
 +            if let Err(error) = system.call_guest(PUT_AWAY, &[thrown], 200_000) {
@@ -7989,6 +8511,7 @@ index 0000000..3d31936
 +    // on his way: from here on the game needs no boomerang suit, and whatever happens now (a hit, the end of the level) happens
 +    // to the Mario he really is
 +    if cap.flying == LENT && system.memory.read32(figure) == BOOMERANG {
++        state.returned = RETURNED;
 +        system.memory.write32(figure, cap.own);
 +    }
 +    let out = cap.flying > 3;
@@ -8027,7 +8550,7 @@ index 0000000..3d31936
 +    // up over his head, or fast and far along the ground
 +    if let Some((up, from, way)) = cap.path.filter(|(up, ..)| (out || *up) && !cap.turned) {
 +        let step = cap.flying as f32 - if up { 0.0 } else { 3.0 };
-+        let (along, height, last) = if up { (45.0, (100.0 + step * 60.0).min(UP_THROW), UP_THROW / 60.0 - 1.0) } else { (step * 75.0, 25.0, LOW_THROW / 75.0) };
++        let (along, height, last) = if cap.slung { (60.0 + step * SLUNG.0, 60.0, (SLUNG.1 - 60.0) / SLUNG.0) } else if up { (45.0, (100.0 + step * 60.0).min(UP_THROW), UP_THROW / 60.0 - 1.0) } else { (step * 75.0, 25.0, LOW_THROW / 75.0) };
 +        let to = [from[0] + way.0 * along, from[1] + height, from[2] + way.1 * along];
 +        put(system, at, to);
 +        cap.last = to;
@@ -8036,8 +8559,8 @@ index 0000000..3d31936
 +        state.cap = Some(cap);
 +        return false;
 +    }
-+    // another press while he is out sends him after the nearest enemy, also on his way home
-+    if out && cap.after.is_none() && state.since_press < 2 && !state.dive && !state.name.starts_with("HipDrop") {
++    // when that's wanted, another press while he is out sends him after the nearest enemy, also on his way home
++    if out && state.extras.homing && cap.after.is_none() && state.since_press < 2 && !state.dive && !state.name.starts_with("HipDrop") {
 +        cap.after = enemy(system, now);
 +        if cap.after.is_some() {
 +            cap.held = 0;
@@ -8208,6 +8731,20 @@ index 0000000..3d31936
 +const THROWN: u32 = 0x003C_B000;
 +
 +/// where the thrown thing's position is
++/// Mario, all he can wear and Cappy
++pub(crate) fn own(system: &mut System) -> Vec<u32> {
++    let mut own: Vec<u32> = actor(system).into_iter().collect();
++    if let Some((_, _, at)) = player(system) {
++        let animator = at - 0x38;
++        own.push(system.memory.read32(animator + 4));
++        if let Some(suits) = pointer(system, animator + 8) {
++            own.extend((0..8).filter_map(|suit| pointer(system, suits + suit * 4 + 0x10)));
++        }
++    }
++    own.extend(boomerang(system).map(|at| at - THROWN_AT));
++    own
++}
++
 +fn boomerang(system: &mut System) -> Option<u32> {
 +    let actor = actor(system)?;
 +    let thrown = pointer(system, actor + 0xE4)?;
@@ -8390,10 +8927,10 @@ index 0000000..3d31936
 +
 diff --git a/crates/zakuro-core/src/pipes.rs b/crates/zakuro-core/src/pipes.rs
 new file mode 100644
-index 0000000..cbc2eb8
+index 0000000..9c02a71
 --- /dev/null
 +++ b/crates/zakuro-core/src/pipes.rs
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,274 @@
 +//! Pipes the way Odyssey takes them: a ground pound over one goes straight in, a roll into one in a wall too.
 +//! The game lets Mario land, turns him round and sinks him slowly; here he keeps his speed and his pose and is gone.
 +
@@ -8485,8 +9022,9 @@ index 0000000..cbc2eb8
 +        if let Some(shows) = self.beside(system, page, at, now) {
 +            return shows;
 +        }
-+        let pounds = matches!(now, "HipDrop" | "HipDropLand");
-+        if now == "HipDrop" {
++        // the same under water, there the game calls it something else
++        let pounds = matches!(now, "HipDrop" | "HipDropLand" | "SwimHipDrop" | "SwimHipDropLand");
++        if matches!(now, "HipDrop" | "SwimHipDrop") {
 +            for pipe in pipes(system) {
 +                if system.memory.read8(pipe + SIDE) != 0 || system.memory.read8(pipe + CLOSED) != 0 || system.memory.read32(pipe + OTHER) == 0 {
 +                    continue;
@@ -8500,7 +9038,7 @@ index 0000000..cbc2eb8
 +                }
 +            }
 +        }
-+        if !pounds && now.starts_with("Dokan") && (before.starts_with("HipDrop") || before == "Rolling") {
++        if !pounds && now.starts_with("Dokan") && (before.starts_with("HipDrop") || before.starts_with("SwimHipDrop") || before == "Rolling") {
 +            let pipe = pipes(system).into_iter().find(|&pipe| system.memory.read32(pipe + MARIO) != 0 && keeper(system, pipe).is_some_and(|phase| phase == READY || phase == IN))?;
 +            let side = system.memory.read8(pipe + SIDE) != 0;
 +            log::debug!("pipes: in at once, {pipe:x}{}", if side { " in a wall" } else { "" });
@@ -9304,10 +9842,10 @@ index 0000000..60761f8
 +Head 0 0 0:80/10:66/14:96/29:94/34:88
 diff --git a/crates/zakuro-core/src/ps5.rs b/crates/zakuro-core/src/ps5.rs
 new file mode 100644
-index 0000000..ffcf940
+index 0000000..3da2368
 --- /dev/null
 +++ b/crates/zakuro-core/src/ps5.rs
-@@ -0,0 +1,691 @@
+@@ -0,0 +1,700 @@
 +//! the PS5 runner: no window, no desktop libraries, the game straight to the TV
 +//! picture through PS5_Vulkan's driver, buttons from the DualSense (scePad), sound to sceAudioOut,
 +//! all three thru small C functions in ps5/src/entry.c
@@ -9852,6 +10390,7 @@ index 0000000..ffcf940
 +        (None, _) => "no PS5 file: the interpreter runs the game, slowly",
 +    });
 +    extras.start(&mut system, data_dir);
++    let mut tape = option_env!("ZAKURO_TEST_AUTOPLAY").and_then(|_| std::fs::File::create(data_dir.join("shot-pictures/sound.raw")).ok()).map(std::io::BufWriter::new);
 +    let screen_size = presenter.size();
 +    let overlay = Overlay::default();
 +    let mut frames: u64 = 0;
@@ -9954,7 +10493,15 @@ index 0000000..ffcf940
 +            light = next;
 +        }
 +        if !paused {
-+            sound.push(&system.take_audio());
++            let heard = system.take_audio();
++            // a test build writes down what it sends to the TV: 16 bits, both channels
++            if option_env!("ZAKURO_TEST_AUTOPLAY").is_some() {
++                use std::io::Write;
++                if let Some(file) = &mut tape {
++                    let _ = file.write_all(&heard.iter().flatten().flat_map(|one| one.to_le_bytes()).collect::<Vec<u8>>());
++                }
++            }
++            sound.push(&heard);
 +        }
 +        let (top, bottom) = (shown(&mut system, zakuro_common::Screen::Top), shown(&mut system, zakuro_common::Screen::Bottom));
 +        let (((top_pixels, top_width, top_height), top_gpu), ((bottom_pixels, bottom_width, bottom_height), bottom_gpu)) = (top, bottom);
@@ -10017,10 +10564,10 @@ index 514e86f..1af3631 100644
      !recomp_abi::Library::open(path).is_ok_and(|code| code.generation() >= recomp_abi::GENERATION)
 diff --git a/crates/zakuro-core/src/rescue.rs b/crates/zakuro-core/src/rescue.rs
 new file mode 100644
-index 0000000..cf2a653
+index 0000000..f9abfb0
 --- /dev/null
 +++ b/crates/zakuro-core/src/rescue.rs
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,259 @@
 +//! The bubble that brings Mario back out of a pit in Super Mario 3D Land, like the one in Super Mario Odyssey: it takes him to
 +//! the last safe ground he stood on, for one piece of his health. Odyssey keeps one such place at a time, here there are
 +//! some to choose from: the ground under one may be gone since.
@@ -10035,6 +10582,10 @@ index 0000000..cf2a653
 +const DEADLY_IS: u32 = 0xE92D_4070;
 +/// how far under Mario it's asked for, so he's caught before the game takes him
 +const BELOW: f32 = 190.0;
++/// how far the bubble itself stays away from one on its way, and how much higher it goes to do that
++const AWAY: f32 = 110.0;
++const HIGHER: f32 = 250.0;
++const HIGHEST: f32 = 3000.0;
 +/// places kept, steps on the ground before one counts, and how far apart they are
 +const KEPT: usize = 24;
 +const STOOD: u32 = 8;
@@ -10061,6 +10612,8 @@ index 0000000..cf2a653
 +    to: V,
 +    steps: u32,
 +    long: u32,
++    /// how high its way bends
++    arch: f32,
 +    /// steps since it burst
 +    burst: Option<u32>,
 +}
@@ -10118,19 +10671,36 @@ index 0000000..cf2a653
 +            return;
 +        }
 +        if self.spots.len() >= KEPT {
-+            self.spots.remove(0);
++            // where the level begins stays: the later ones may all be platforms that fall
++            self.spots.remove(1);
 +        }
 +        log::trace!("rescue: {at:.0?} is safe");
 +        self.spots.push(at);
 +    }
 +
++    /// where the level begins is the first place, before he has stood anywhere for long
++    pub fn begins(&mut self, at: V) {
++        if self.spots.is_empty() {
++            self.spots.push(at);
++        }
++    }
++
 +    /// would the game take him now?
 +    pub fn deadly(system: &mut System, page: u32, at: V) -> bool {
++        Rescue::kills(system, page, [at[0], at[1] - BELOW, at[2]])
++    }
++
++    /// or is there lava under him?
++    pub fn lost(&mut self, system: &mut System, page: u32, collider: u32, at: V) -> bool {
++        Rescue::deadly(system, page, at) || self.walls.around(system, collider, [at[0], at[1] - 80.0, at[2]], 200.0).lava([at[0], at[1] + 40.0, at[2]], [0.0, -40.0 - BELOW, 0.0])
++    }
++
++    fn kills(system: &mut System, page: u32, at: V) -> bool {
 +        if page == 0 || system.memory.read32(DEADLY) != DEADLY_IS {
 +            return false;
 +        }
 +        let place = page + 0xFF0;
-+        for (i, v) in [at[0], at[1] - BELOW, at[2]].into_iter().enumerate() {
++        for (i, v) in at.into_iter().enumerate() {
 +            system.memory.write32(place + 4 * i as u32, v.to_bits());
 +        }
 +        let is = system.call_guest(DEADLY, &[place], 200_000);
@@ -10138,7 +10708,7 @@ index 0000000..cf2a653
 +    }
 +
 +    /// the bubble closes around him, if there's a place to take him to
-+    pub fn catch(&mut self, system: &mut System, collider: u32, at: V) -> bool {
++    pub fn catch(&mut self, system: &mut System, page: u32, collider: u32, at: V) -> bool {
 +        // ground all around is best, the way Odyssey moves its place away from an edge
 +        let mut fallback = None;
 +        let mut best = None;
@@ -10158,9 +10728,18 @@ index 0000000..cf2a653
 +            return false;
 +        };
 +        let to = [to[0], to[1] + OVER, to[2]];
-+        self.fly = Some(Flight { from: at, to, steps: 0, long: (far(at, to) / 38.0).clamp(24.0, 75.0) as u32, burst: None });
++        let mut fly = Flight { from: at, to, steps: 0, long: (far(at, to) / 38.0).clamp(24.0, 75.0) as u32, arch: 90.0, burst: None };
++        // over all the pits on the way, or the game would take him out of the bubble
++        while fly.arch < HIGHEST {
++            let ways = (CLOSES + 3..CLOSES + fly.long).step_by(3).map(|steps| Flight { steps, ..fly }.at()).collect::<Vec<_>>();
++            if !ways.into_iter().any(|at| Rescue::kills(system, page, [at[0], at[1] - AWAY, at[2]])) {
++                break;
++            }
++            fly.arch += HIGHER;
++        }
++        self.fly = Some(fly);
 +        self.stood = 0;
-+        log::debug!("rescue: from {at:.0?} to {to:.0?}, {} places known", self.spots.len());
++        log::debug!("rescue: from {at:.0?} to {to:.0?}, {:.0} over them, {} places known", fly.arch, self.spots.len());
 +        true
 +    }
 +
@@ -10194,8 +10773,9 @@ index 0000000..cf2a653
 +        let part = part.min(1.0);
 +        // up first, then over there
 +        let across = part * part * (3.0 - 2.0 * part);
-+        let up = 1.0 - (1.0 - part).powi(3);
-+        let rise = (self.steps.min(CLOSES) as f32) * 2.0 + (part * std::f32::consts::PI).sin() * 90.0;
++        // and down only once it's there
++        let up = if self.to[1] > self.from[1] { 1.0 - (1.0 - part).powi(3) } else { part.powi(3) };
++        let rise = (self.steps.min(CLOSES) as f32) * 2.0 + (part * std::f32::consts::PI).sin().max(0.0).sqrt() * self.arch;
 +        [
 +            self.from[0] + (self.to[0] - self.from[0]) * across,
 +            self.from[1] + (self.to[1] - self.from[1]) * up + rise * (1.0 - part * part),
@@ -10215,7 +10795,7 @@ index 0000000..cf2a653
 +    /// it starts where he is, ends over the ground, and lets go of him there
 +    #[test]
 +    fn a_bubble_takes_him_there_and_bursts() {
-+        let mut rescue = Rescue { fly: Some(Flight { from: [0.0, -900.0, 0.0], to: [500.0, 100.0, 0.0], steps: 0, long: 30, burst: None }), ..Default::default() };
++        let mut rescue = Rescue { fly: Some(Flight { from: [0.0, -900.0, 0.0], to: [500.0, 100.0, 0.0], steps: 0, long: 30, arch: 90.0, burst: None }), ..Default::default() };
 +        let (mut last, mut shown) = ([0.0, -900.0, 0.0], Vec::new());
 +        loop {
 +            match rescue.step(false) {
@@ -10482,10 +11062,10 @@ index 0000000..865e230
 +}
 diff --git a/crates/zakuro-core/src/rumble.rs b/crates/zakuro-core/src/rumble.rs
 new file mode 100644
-index 0000000..b51c711
+index 0000000..1d75a95
 --- /dev/null
 +++ b/crates/zakuro-core/src/rumble.rs
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,216 @@
 +//! When the controller shakes in Super Mario 3D Land: Mario gets hurt, lands hard, rolls, jumps on an enemy, reaches the
 +//! checkpoint or the goal, Bowser stomps or breathes fire. Read from what the game itself has going on (Mario's animation,
 +//! his power-up, where the others are), nothing in it is changed. The 3DS has no motors, so the game knows none of this
@@ -10511,6 +11091,8 @@ index 0000000..b51c711
 +const STOMP: Shake = shake(60, 170, 90);
 +const ROLL: Shake = shake(70, 70, 80);
 +const ROLLING: Shake = shake(0, 50, 60);
++const PIPE: Shake = shake(80, 130, 200);
++const DOOR: Shake = shake(120, 80, 160);
 +const FLAG: Shake = shake(60, 170, 220);
 +const GOAL: Shake = shake(130, 190, 320);
 +const FIRE: Shake = shake(150, 150, 450);
@@ -10553,6 +11135,13 @@ index 0000000..b51c711
 +        }
 +    }
 +
++    /// Mario is hit: w/ Odyssey's moves he takes that his own way, the game's animations say nothing of it
++    pub(crate) fn hit(&mut self) {
++        if self.enabled {
++            self.feel(HURT);
++        }
++    }
++
 +    fn feel(&mut self, shake: Shake) {
 +        // the stronger one when two come together
 +        let weight = |shake: Shake| (u32::from(shake.big) + u32::from(shake.small)) * shake.ms;
@@ -10581,6 +11170,9 @@ index 0000000..b51c711
 +    Some(match name {
 +        "HipDropLand" | "LandStiffen" => HARD,
 +        "Rolling" => ROLL,
++        // out of one, and the animations between them, aren't another
++        "DokanIn" | "DokanSideIn" | "DokanOut" | "DokanSideOut" | "DokanPlayerOut" | "DokanPlayerOutSide" => PIPE,
++        _ if name.starts_with("Door") => DOOR,
 +        _ if name.contains("Trample") => STOMP,
 +        _ if name.contains("Damage") || name == "WallHit" => HURT,
 +        _ => return None,
@@ -11145,10 +11737,10 @@ index 3dba1ab..182fe3a 100644
  }
 diff --git a/crates/zakuro-core/src/shown.rs b/crates/zakuro-core/src/shown.rs
 new file mode 100644
-index 0000000..b78d4ab
+index 0000000..336bd05
 --- /dev/null
 +++ b/crates/zakuro-core/src/shown.rs
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,89 @@
 +//! everything the program draws over Super Mario 3D Land itself, gathered in one place for each way of showing it
 +use crate::System;
 +use zakuro_cpu::Bus;
@@ -11197,6 +11789,8 @@ index 0000000..b78d4ab
 +    pub bubble: Option<Bubble>,
 +    /// the fastest run so far, and where it is on the map
 +    pub ghost: Option<Bubble>,
++    /// on the world map: what opens there, and for how many moons
++    pub gates: Option<crate::gates::Here>,
 +    pub ghost_at: Option<[f32; 3]>,
 +    /// left is right: the map has to turn too
 +    pub mirror: bool,
@@ -11206,17 +11800,23 @@ index 0000000..b78d4ab
 +
 +impl Shown {
 +    pub fn any(&self) -> bool {
-+        self.health.is_some() || self.medals.is_some() || self.moons.is_some() || self.map.is_some() || self.clock.is_some() || self.bubble.is_some() || self.ghost.is_some() || self.snapshot.is_some()
++        self.gates.is_some() || self.health.is_some() || self.medals.is_some() || self.moons.is_some() || self.map.is_some() || self.clock.is_some() || self.bubble.is_some() || self.ghost.is_some() || self.snapshot.is_some()
 +    }
 +}
 +
 +impl System {
++    /// what to show on the world map
++    pub fn shown_on_map(&self) -> Shown {
++        Shown { gates: self.gates.here(), ..Default::default() }
++    }
++
 +    /// what to show in a level now
 +    pub fn shown(&self) -> Shown {
 +        if let Some(age) = self.snapshot.age() {
 +            return Shown { snapshot: Some(age), ..Default::default() };
 +        }
 +        Shown {
++            gates: None,
 +            health: self.odyssey.health(),
 +            medals: self.medals.count(),
 +            moons: self.moons.count(),
@@ -13451,7 +14051,7 @@ index 0000000..fd4b788
 +    }
 +}
 diff --git a/crates/zakuro-core/src/state/mod.rs b/crates/zakuro-core/src/state/mod.rs
-index 50cfbc3..a3c392a 100644
+index 50cfbc3..f24ceb5 100644
 --- a/crates/zakuro-core/src/state/mod.rs
 +++ b/crates/zakuro-core/src/state/mod.rs
 @@ -90,6 +90,11 @@ fn images(system: &System) -> Images {
@@ -13484,7 +14084,7 @@ index 50cfbc3..a3c392a 100644
          let console = saved.console;
          self.exited = console.exited;
          self.broke = console.broke;
-@@ -223,6 +232,21 @@ impl System {
+@@ -223,6 +232,22 @@ impl System {
          self.recompiled_instructions = console.recompiled_instructions;
          // an enhancement that's off now but was on when the state was saved puts back what it overwrote at the next frame
          let mut overwrote: std::collections::HashMap<String, BTreeMap<u32, Overwrote>> = console.enhancements.into_iter().collect();
@@ -13498,6 +14098,7 @@ index 50cfbc3..a3c392a 100644
 +        // and a map that leads somewhere else knows how it was
 +        self.rooms = crate::rooms::Rooms::from_words(&rooms);
 +        self.moons.loaded();
++        self.hold.loaded();
 +        self.gates.loaded();
 +        self.timer.loaded();
 +        self.ghost.loaded();
@@ -13506,7 +14107,7 @@ index 50cfbc3..a3c392a 100644
          for cheat in self.cheats.iter_mut().filter(|cheat| cheat.builtin) {
              cheat.overwrote = overwrote.remove(&cheat.name).unwrap_or_default();
          }
-@@ -235,6 +259,16 @@ impl System {
+@@ -235,6 +260,16 @@ impl System {
      }
  }
  
@@ -13717,10 +14318,10 @@ index 0000000..0d74edd
 +}
 diff --git a/crates/zakuro-core/src/switches.rs b/crates/zakuro-core/src/switches.rs
 new file mode 100644
-index 0000000..22743d5
+index 0000000..f78f392
 --- /dev/null
 +++ b/crates/zakuro-core/src/switches.rs
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,200 @@
 +//! Super Mario 3D Land's extras, one switch each, in the groups the menus show them in: the desktop app and the PS5
 +//! both draw this list, so a new one is a line here and the place that asks for it
 +
@@ -13750,9 +14351,10 @@ index 0000000..22743d5
 +    Switch { key, group, name, about, files, start }
 +}
 +
-+pub const SWITCHES: [Switch; 20] = [
++pub const SWITCHES: [Switch; 23] = [
 +    one("odyssey_cappy", 0, "Cappy", false, true, "Off keeps the cap on Mario's head, all the other moves stay."),
 +    one("cappy_collects", 0, "Cappy collects", false, true, "On, Cappy brings back the coins, Star Medals and items he flies through. Off, only Mario collects them. Blocks and enemies he hits either way."),
++    one("cappy_homing", 0, "Homing throw", false, false, "Throw again while Cappy is out and he goes after the nearest enemy. Off, he flies where Mario throws him and nowhere else."),
 +    one("odyssey_every_powerup", 0, "Cappy with every power-up", false, false, "Cappy also goes with fire, Tanooki, boomerang and the rest. While Mario has one of those, one button throws Cappy and the other stays the power-up's."),
 +    one("captures", 0, "Captures", true, false, "Throw Cappy at a Goomba, Paragoomba, Bullet Bill or Cheep Cheep and Mario takes it over. Goombas stack when they land on each other. Crouch lets go."),
 +    one("odyssey_pipes", 0, "Quicker pipes", false, false, "Rolling or ground pounding into a pipe goes straight in, like in Odyssey."),
@@ -13766,10 +14368,12 @@ index 0000000..22743d5
 +    one("speedrun_timer", 3, "Speedrun timer", false, false, "Times every level to the flagpole and keeps the best one. Pauses don't count."),
 +    one("ghost_run", 3, "Ghost of the best run", false, false, "Mario's fastest run through a level comes along as a ghost, from the second time on. Beat it to the flagpole."),
 +    one("snapshot_mode", 3, "Snapshot mode", false, false, "Down on the D-pad stops the game for a picture from anywhere, like in Odyssey. Sticks move and turn, L and R zoom, left and right tilt, X starts over, B goes on."),
++    one("first_person", 3, "Through Mario's eyes", false, true, "Click the left stick to look around the way Mario sees it. Click again and he's off. On a keyboard it's V."),
 +    one("daredevil", 4, "Daredevil", false, false, "One hit and it's over, whatever Mario has on. No bubble comes for him either."),
 +    one("moon_gravity", 4, "Moon gravity", false, false, "Mario jumps and falls like in the Moon Kingdom. Everybody else stays on the ground."),
 +    one("night", 4, "Night", false, false, "The sun is down in every level. Mind the edges."),
 +    one("super_speed", 4, "Super speed", false, false, "Mario runs almost twice as fast. The edges come almost twice as fast too."),
++    one("no_autoscroll", 4, "No autoscrolling", false, false, "Levels that move on by themselves wait for Mario instead. Take in the view, there's no rush."),
 +    one("mirror_mode", 4, "Mirror mode", false, false, "Every level the other way round: left is right, and nothing is where Mario remembers it."),
 +];
 +
@@ -13815,6 +14419,7 @@ index 0000000..22743d5
 +            sounds: self.on("odyssey_sounds"),
 +            suits: self.on("odyssey_every_powerup"),
 +            collects: self.on("cappy_collects"),
++            homing: self.on("cappy_homing"),
 +            hearts: self.on("odyssey_health"),
 +            moons: self.on("odyssey_moons"),
 +            buried: self.on("buried_moons"),
@@ -13828,6 +14433,8 @@ index 0000000..22743d5
 +        system.snapshot.enabled = self.on("snapshot_mode");
 +        system.night = self.on("night");
 +        system.mirror = self.on("mirror_mode");
++        system.freecam.first_person = self.on("first_person");
++        system.freecam.waits = self.on("no_autoscroll");
 +        system.ghost.enabled = self.on("ghost_run");
 +        system.timer.follow = self.on("ghost_run");
 +        system.gates.enabled = self.on("odyssey_moons") && self.on("moon_gates");
@@ -14032,10 +14639,10 @@ index 0000000..3169f7a
 +}
 diff --git a/crates/zakuro-core/src/walls.rs b/crates/zakuro-core/src/walls.rs
 new file mode 100644
-index 0000000..950dc17
+index 0000000..3c1d9ad
 --- /dev/null
 +++ b/crates/zakuro-core/src/walls.rs
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,285 @@
 +//! Super Mario 3D Land's walls (European build), for the free camera: how far it can stand from Mario before something solid
 +//! is between them. Every solid thing is a `KCollisionParts` w/ its own KCL (Nintendo's collision format: triangles as a point,
 +//! the way they face, and three edges), kept in an octree the game sorts them into.
@@ -14060,7 +14667,11 @@ index 0000000..950dc17
 +    front: V,
 +    edges: [V; 3],
 +    height: f32,
++    /// what kind of floor: 1 hurts, 2 is lava
++    floor: u32,
 +}
++
++const LAVA: u32 = 2;
 +
 +#[derive(Debug, Clone, Default)]
 +pub struct Walls {
@@ -14081,6 +14692,15 @@ index 0000000..950dc17
 +
 +    /// the first thing on a line: how much of the way it's at, and which way it faces in the world
 +    pub fn hit(&self, from: V, along: V) -> Option<(f32, V)> {
++        self.first(from, along).map(|(near, front, _)| (near, front))
++    }
++
++    /// is lava the first thing on a line?
++    pub fn lava(&self, from: V, along: V) -> bool {
++        self.first(from, along).is_some_and(|(.., floor)| floor == LAVA)
++    }
++
++    fn first(&self, from: V, along: V) -> Option<(f32, V, u32)> {
 +        let (mut near, mut front) = (1.0, None);
 +        for (rows, t) in &self.0 {
 +            let turned = |v: V| rows.map(|r| r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
@@ -14090,10 +14710,10 @@ index 0000000..950dc17
 +                let n = t.front;
 +                let world: V = std::array::from_fn(|c| (0..3).map(|r| rows[r][c] * n[r]).sum());
 +                let long = dot(world, world).sqrt().max(1e-6);
-+                front = Some(world.map(|v| v / long));
++                front = Some((world.map(|v| v / long), t.floor));
 +            }
 +        }
-+        front.map(|front| (near, front))
++        front.map(|(front, floor)| (near, front, floor))
 +    }
 +}
 +
@@ -14302,6 +14922,7 @@ index 0000000..950dc17
 +            front: way(system, 6),
 +            edges: [way(system, 8), way(system, 10), way(system, 12)],
 +            height: f32::from_bits(system.memory.read32(at)),
++            floor: row >> 7 & 0x3F,
 +        });
 +    }
 +    let large = (0..3).any(|i| high[i] - low[i] > SMALL);
@@ -16298,10 +16919,10 @@ index 0000000..744f773
 +}
 diff --git a/crates/zakuro-ps5/src/lib.rs b/crates/zakuro-ps5/src/lib.rs
 new file mode 100644
-index 0000000..e14e1ca
+index 0000000..b09b290
 --- /dev/null
 +++ b/crates/zakuro-ps5/src/lib.rs
-@@ -0,0 +1,751 @@
+@@ -0,0 +1,767 @@
 +//! the PS5 app's Rust half for Super Mario 3D Land. entry.c calls zakuro_ps5_main, which runs the core's PS5
 +//! runner w/ a smart layout (land.rs: the screens follow the game), modern controls (the right stick turns the camera, L2 or R2
 +//! uses the spare item, always run) and a controller menu (cheats, display, controls, save states, the app's settings).
@@ -16635,7 +17256,9 @@ index 0000000..e14e1ca
 +                }
 +            }
 +        }
++        system.freecam.click = false;
 +        if matches!(self.place, Some(land::Place::Level { .. })) {
++            system.freecam.click = buttons & button::L3 != 0 && !self.menu.open;
 +            // the D-pad turns the camera a step at a time, the only way on a 3DS: the right stick does it too
 +            let turn = match self.display.camera {
 +                // the free camera has the stick, and turns it its own way
@@ -16736,7 +17359,13 @@ index 0000000..e14e1ca
 +            self.fps_since = Some(Instant::now());
 +        }
 +        let level = matches!(self.place, Some(land::Place::Level { .. }));
-+        self.menu.shown = if level { system.shown() } else { Default::default() };
++        self.menu.shown = if level {
++            system.shown()
++        } else if self.place == Some(land::Place::Map) {
++            system.shown_on_map()
++        } else {
++            Default::default()
++        };
 +        if self.menu.open {
 +            self.menu.rows = self.rows(system, self.menu.tab);
 +            self.menu.place = self.whereabouts();
@@ -16888,8 +17517,11 @@ index 0000000..e14e1ca
 +                Row::new("Right stick turns the camera", Some(["Off", "On", "On, inverted"][usize::from(self.display.camera).min(2)].to_owned()), "The 3DS game only had the D-pad for this. The D-pad still works."),
 +                Row::new("L2 and R2 use the spare item", on(self.display.item_button), "Instead of touching it. The touchpad works too."),
 +                Row::new("Swap L1/R1 and L2/R2", on(self.display.swap), "L2 and R2 crouch, L1 and R1 use the spare item. In the menu nothing changes."),
-+                Row::new("Vibration (test)", on(self.display.vibration), "Not proven safe yet: an older test once made the whole PS5 crash. Save first, and leave it off if you're not testing. Shakes for hits, hard landings, enemies, the checkpoint, the goal, Bowser and buried moons."),
-+            ],
++                Row::new("Vibration", on(self.display.vibration), "New, and tried on one PS5 so far. If the PS5 ever acts up with it, leave it off. Shakes for hits, hard landings, enemies, the checkpoint, the goal, Bowser and buried moons."),
++            ]
++            .into_iter()
++            .skip(self.no_run_button())
++            .collect(),
 +            menu::ODYSSEY if !odyssey::fits(system) => Vec::new(),
 +            menu::ODYSSEY => switches::items(self.display.open, false)
 +                .into_iter()
@@ -16923,6 +17555,11 @@ index 0000000..e14e1ca
 +                .map(|row| Row::new(row.label, Some(row.choices[usize::from(app(row.key)).min(row.choices.len() - 1)].to_owned()), row.note))
 +                .collect(),
 +        }
++    }
++
++    /// rows the menu leaves out: w/ Odyssey's moves only the stick says how fast he runs, there's no button for it
++    fn no_run_button(&self) -> usize {
++        usize::from(self.display.moves != 0)
 +    }
 +
 +    /// does what the menu was asked: confirm on a row (step 0) or left and right on it
@@ -16974,7 +17611,7 @@ index 0000000..e14e1ca
 +                }
 +            }
 +            menu::CONTROLS => {
-+                match row {
++                match row + self.no_run_button() {
 +                    0 => self.display.always_run = !self.display.always_run,
 +                    1 => self.display.camera = cycle(usize::from(self.display.camera), 3) as u8,
 +                    2 => self.display.item_button = !self.display.item_button,
@@ -17835,10 +18472,10 @@ index 8547446..e171b84 100644
          let reports = self.pro.reports();
 diff --git a/crates/zakuro/src/hud.rs b/crates/zakuro/src/hud.rs
 new file mode 100644
-index 0000000..454d0f8
+index 0000000..cf130e3
 --- /dev/null
 +++ b/crates/zakuro/src/hud.rs
-@@ -0,0 +1,524 @@
+@@ -0,0 +1,553 @@
 +//! what shows over Super Mario 3D Land with the Odyssey moves, shared by the desktop app and the PS5: the health
 +
 +use egui::{pos2, vec2, Color32, Pos2, Rect, Stroke};
@@ -17861,6 +18498,9 @@ index 0000000..454d0f8
 +    use zakuro_gpu::ScreenLayout;
 +    if let Some(age) = shown.snapshot {
 +        return snapshot(ctx, top, age);
++    }
++    if let Some(here) = &shown.gates {
++        return gates(ctx, top, here);
 +    }
 +    if let Some(bubble) = shown.bubble {
 +        self::bubble(ctx, top, bubble);
@@ -18164,18 +18804,44 @@ index 0000000..454d0f8
 +    taken.filter(|(one, age)| *one == which && *age < 24).map_or(1.0, |(_, age)| 1.0 + 0.9 * (1.0 - age as f32 / 24.0) * (age as f32 / 4.0).min(1.0))
 +}
 +
-+/// the level's three Star Medals under the coins, which the game shows on its bottom screen
++/// on the world map: the levels of that world that open for moons, under its name
++fn gates(ctx: &egui::Context, top: Rect, here: &zakuro_core::gates::Here) {
++    let one = top.height() / 720.0;
++    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("gates"))).with_clip_rect(top);
++    let (gold, edge) = (Color32::from_rgb(255, 214, 40), Color32::from_rgb(150, 96, 0));
++    for (i, (name, needs)) in here.gates.iter().enumerate() {
++        let open = here.moons >= *needs;
++        let pill = Rect::from_min_size(top.left_top() + vec2(28.0, 104.0 + 56.0 * i as f32) * one, vec2(316.0, 48.0) * one);
++        painter.rect_filled(pill, 24.0 * one, Color32::from_black_alpha(if open { 90 } else { 150 }));
++        moon(&painter, pill.left_center() + vec2(178.0, 0.0) * one, 17.0 * one, gold, edge);
++        let count = if open { "open".to_owned() } else { format!("{}/{needs}", here.moons) };
++        line(&painter, pill.left_center() + vec2(250.0, 0.0) * one, &count, 27.0 * one, 1.0);
++        line(&painter, pill.left_center() + vec2(84.0, 0.0) * one, name, 27.0 * one, if open { 0.7 } else { 1.0 });
++    }
++}
++
++/// the level's three Star Medals under the coins, a small copy of the counter on the game's bottom screen: a piece of its
++/// green bar, dashed rings, and the gold coins in them that Mario has
 +fn medals(ctx: &egui::Context, top: Rect, count: Medals) {
 +    let one = top.height() / 720.0;
 +    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("medals"))).with_clip_rect(top);
++    let bar = Rect::from_min_size(top.left_top() + vec2(16.0, 96.0) * one, vec2(204.0, 64.0) * one);
++    painter.rect_filled(bar, 14.0 * one, Color32::from_rgba_unmultiplied(82, 235, 82, 225));
++    painter.rect_stroke(bar, 14.0 * one, Stroke::new(3.0 * one, Color32::from_rgb(30, 130, 40)), egui::StrokeKind::Inside);
 +    for (i, &found) in count.found.iter().enumerate() {
-+        let (middle, size) = (top.left_top() + vec2(52.0 + 62.0 * i as f32, 128.0) * one, 23.0 * one * pop(count.taken, i));
++        let (middle, size) = (top.left_top() + vec2(52.0 + 66.0 * i as f32, 128.0) * one, 23.0 * one * pop(count.taken, i));
 +        if found {
-+            painter.circle(middle, size, Color32::from_rgb(255, 200, 30), Stroke::new(size * 0.17, Color32::from_rgb(150, 90, 0)));
-+            star(&painter, middle, size * 0.72, Color32::from_rgb(255, 250, 215));
++            painter.circle(middle, size, Color32::from_rgb(255, 214, 40), Stroke::new(size * 0.16, Color32::from_rgb(120, 78, 0)));
++            painter.circle_stroke(middle, size * 0.8, Stroke::new(size * 0.09, Color32::from_rgb(255, 246, 170)));
++            star(&painter, middle, size * 0.62, Color32::from_rgb(255, 252, 225));
 +        } else {
-+            painter.circle(middle, size, Color32::from_black_alpha(70), Stroke::new(size * 0.13, Color32::from_rgba_unmultiplied(255, 255, 255, 150)));
-+            star(&painter, middle, size * 0.6, Color32::from_rgba_unmultiplied(255, 255, 255, 70));
++            for dash in 0..12 {
++                let at = |part: f32| {
++                    let turn = (dash as f32 + part) * std::f32::consts::TAU / 12.0;
++                    middle + vec2(turn.cos(), turn.sin()) * size
++                };
++                painter.line_segment([at(0.0), at(0.6)], Stroke::new(size * 0.17, Color32::from_rgb(20, 20, 20)));
++            }
 +        }
 +    }
 +}
@@ -18185,7 +18851,7 @@ index 0000000..454d0f8
 +    let one = top.height() / 720.0;
 +    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("moons"))).with_clip_rect(top);
 +    for (i, &found) in count.found.iter().take(count.of).enumerate() {
-+        let middle = top.left_top() + vec2(52.0 + 62.0 * i as f32, 128.0 + 64.0 * row as f32) * one;
++        let middle = top.left_top() + vec2(52.0 + 62.0 * i as f32, 128.0 + 68.0 * row as f32) * one;
 +        let (color, edge) = if found { (Color32::from_rgb(255, 214, 40), Color32::from_rgb(150, 96, 0)) } else { (Color32::from_black_alpha(70), Color32::from_rgba_unmultiplied(255, 255, 255, 150)) };
 +        moon(&painter, middle, 22.0 * one * pop(count.taken, i), color, edge);
 +    }
@@ -18364,7 +19030,7 @@ index 0000000..454d0f8
 +    painter.rect_stroke(frame, side * 0.09, Stroke::new((side * 0.012).max(1.2), Color32::from_rgba_unmultiplied(110, 235, 235, 150)), egui::StrokeKind::Inside);
 +}
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..34faaad 100644
+index 301e984..e076f00 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -3,9 +3,11 @@
@@ -18502,7 +19168,7 @@ index 301e984..34faaad 100644
          cursor: (0.0, 0.0),
          last_title_update: Instant::now(),
          next_frame: Instant::now(),
-@@ -143,6 +236,15 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -143,6 +236,16 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          dlp_own: None,
          wireless_reboot: None,
          maximized_before_full_screen: false,
@@ -18515,10 +19181,11 @@ index 301e984..34faaad 100644
 +        context: pad_panel::Context::default(),
 +        land_cheats: land::Cheats::default(),
 +        land_place: None,
++        v_down: false,
          resize_after_full_screen: false,
      };
  
-@@ -320,12 +422,276 @@ fn paint_test_pattern(config: Config) -> System {
+@@ -320,12 +423,276 @@ fn paint_test_pattern(config: Config) -> System {
  }
  
  fn run_headless(system: &mut System, frames: u64) {
@@ -18795,7 +19462,7 @@ index 301e984..34faaad 100644
          if outcome != FrameOutcome::Completed {
              break;
          }
-@@ -345,6 +711,45 @@ fn run_headless(system: &mut System, frames: u64) {
+@@ -345,6 +712,45 @@ fn run_headless(system: &mut System, frames: u64) {
      }
  }
  
@@ -18841,7 +19508,7 @@ index 301e984..34faaad 100644
  /// a game being played
  struct Running {
      system: System,
-@@ -394,6 +799,8 @@ struct App {
+@@ -394,6 +800,8 @@ struct App {
      settings: Settings,
      /// the settings in force, what the running game has of its own over the general ones, which is all there is w/o a game
      active: Settings,
@@ -18850,7 +19517,7 @@ index 301e984..34faaad 100644
      linked: Option<Linked>,
      /// what the program built on Zakuro shows over the game, and the line it keeps in the corner now
      overlay: Option<Box<dyn GameOverlay>>,
-@@ -425,6 +832,14 @@ struct App {
+@@ -425,6 +833,14 @@ struct App {
      top_shape: settings::TopShape,
      /// the left button is down, and where the pointer is, in window pixels
      mouse_down: bool,
@@ -18865,7 +19532,7 @@ index 301e984..34faaad 100644
      /// where the pointer was when the right button went down, it tilts the console while held
      tilting_from: Option<(f32, f32)>,
      cursor: (f32, f32),
-@@ -467,6 +882,21 @@ struct App {
+@@ -467,6 +883,23 @@ struct App {
      wireless_reboot: Option<[u8; 16]>,
      /// the window was maximized when it went full screen, leaving full screen brings that back
      maximized_before_full_screen: bool,
@@ -18884,10 +19551,12 @@ index 301e984..34faaad 100644
 +    /// Super Mario 3D Land's: its cheats, and where it is, by its bottom screen
 +    land_cheats: land::Cheats,
 +    land_place: Option<land::Place>,
++    /// V is held
++    v_down: bool,
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
-@@ -547,7 +977,7 @@ impl ApplicationHandler for App {
+@@ -547,7 +980,7 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -18896,7 +19565,7 @@ index 301e984..34faaad 100644
                  backend.set_orientation(self.orientation.screen_orientation());
                  backend.set_top_width(self.active.top_shape.width());
                  backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
-@@ -614,6 +1044,29 @@ impl ApplicationHandler for App {
+@@ -614,6 +1047,29 @@ impl ApplicationHandler for App {
                  self.touch();
                  self.tilt();
              }
@@ -18926,7 +19595,7 @@ index 301e984..34faaad 100644
              WindowEvent::RedrawRequested => self.step(event_loop),
              _ => {}
          }
-@@ -644,6 +1097,7 @@ impl App {
+@@ -644,6 +1100,7 @@ impl App {
              find_recompiled: !interpret,
              hardware_renderer: self.options.hardware_rasterizer.unwrap_or(settings.hardware_rasterizer),
              texture_packs: settings.texture_packs,
@@ -18934,7 +19603,7 @@ index 301e984..34faaad 100644
              interpolate: settings.frame_interpolation,
              enhancements: settings
                  .enhancements
-@@ -701,9 +1155,21 @@ impl App {
+@@ -701,9 +1158,21 @@ impl App {
          let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
          let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
          self.active = self.settings.for_game(program_id);
@@ -18956,7 +19625,7 @@ index 301e984..34faaad 100644
          }
          self.apply_layout();
          started
-@@ -724,6 +1190,10 @@ impl App {
+@@ -724,6 +1193,10 @@ impl App {
              config.dlc = dlc.into_iter().map(|dlc| dlc.path).collect();
              config.dlp_child = dlp_child.map(|child| child.path);
          }
@@ -18967,7 +19636,7 @@ index 301e984..34faaad 100644
          // a recording starts the clock at a known time, for playing it back
          let record = std::env::var_os("ZAKURO_RECORD").map(PathBuf::from);
          let clock = zakuro_core::memory::config::host_clock();
-@@ -753,6 +1223,8 @@ impl App {
+@@ -753,6 +1226,8 @@ impl App {
              .or_else(|| Some(library::Smdh::parse(system.title.as_ref()?.exefs_file("icon")?)?.name).filter(|name| !name.is_empty()))
              .or_else(|| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
              .unwrap_or_default();
@@ -18976,7 +19645,7 @@ index 301e984..34faaad 100644
          let mut game = Running::new(system, path.to_owned(), name);
          game.replay = replay;
          if let Some(record) = record {
-@@ -784,6 +1256,7 @@ impl App {
+@@ -784,6 +1259,7 @@ impl App {
          // the new game's cameras see what the settings say, and it plays in the room the player's in
          self.camera = None;
          self.apply_camera();
@@ -18984,7 +19653,7 @@ index 301e984..34faaad 100644
          self.microphone = None;
          self.apply_microphone();
          self.link_room();
-@@ -810,6 +1283,7 @@ impl App {
+@@ -810,6 +1286,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -18992,7 +19661,7 @@ index 301e984..34faaad 100644
          self.apply_layout();
      }
  
-@@ -822,6 +1296,7 @@ impl App {
+@@ -822,6 +1299,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -19000,7 +19669,7 @@ index 301e984..34faaad 100644
          self.apply_layout();
      }
  
-@@ -847,6 +1322,34 @@ impl App {
+@@ -847,6 +1325,34 @@ impl App {
              // fast forward while it's held
              self.fast_forward_key = pressed && self.game.is_some();
          }
@@ -19035,7 +19704,7 @@ index 301e984..34faaad 100644
          if pressed && !event.repeat {
              match code {
                  KeyCode::Escape if self.game.is_some() => {
-@@ -863,6 +1366,10 @@ impl App {
+@@ -863,6 +1369,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -19046,7 +19715,17 @@ index 301e984..34faaad 100644
                  _ => {}
              }
          }
-@@ -882,12 +1389,62 @@ impl App {
+@@ -876,18 +1386,72 @@ impl App {
+         }
+         // letting go always gets thru, so no button stays held
+         if to_game || !pressed {
++            // Super Mario 3D Land through Mario's eyes, unless the player gave the key to something else
++            if code == KeyCode::KeyV {
++                self.v_down = pressed && !self.settings.keys.binds(KeyCode::KeyV);
++            }
+             self.keyboard.key(event.physical_key, pressed);
+         }
+     }
  
      /// takes in the controllers' buttons, a binding waiting for one takes it, and Home opens and closes the menu over the game
      fn poll_gamepads(&mut self) {
@@ -19109,7 +19788,7 @@ index 301e984..34faaad 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +1452,17 @@ impl App {
+@@ -895,6 +1459,17 @@ impl App {
          }
      }
  
@@ -19127,7 +19806,7 @@ index 301e984..34faaad 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +1472,10 @@ impl App {
+@@ -904,7 +1479,10 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -19139,7 +19818,7 @@ index 301e984..34faaad 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -915,12 +1486,23 @@ impl App {
+@@ -915,12 +1493,23 @@ impl App {
          let inside = x >= 0.0 && y >= 0.0 && x < bottom.width && y < bottom.height;
          self.keyboard.touch((self.mouse_down && inside).then(|| {
              let (u, v) = (x / bottom.width, y / bottom.height);
@@ -19164,7 +19843,7 @@ index 301e984..34faaad 100644
              (((u * 320.0) as u16).min(319), ((v * 240.0) as u16).min(239))
          }));
      }
-@@ -969,6 +1551,7 @@ impl App {
+@@ -969,6 +1558,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -19172,7 +19851,7 @@ index 301e984..34faaad 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -980,6 +1563,7 @@ impl App {
+@@ -980,6 +1570,7 @@ impl App {
                  game.system.set_slider_3d(slider);
              }
          }
@@ -19180,7 +19859,7 @@ index 301e984..34faaad 100644
          self.apply_camera();
          self.apply_microphone();
          self.keyboard.set_keys(self.settings.keys.clone());
-@@ -988,6 +1572,40 @@ impl App {
+@@ -988,6 +1579,40 @@ impl App {
          self.apply_layout();
      }
  
@@ -19221,7 +19900,7 @@ index 301e984..34faaad 100644
      /// gives the running game's cameras what the settings say they see, when it isn't what they have
      fn apply_camera(&mut self) {
          let wanted = (self.settings.camera, self.settings.camera_picture.clone());
-@@ -1036,6 +1654,12 @@ impl App {
+@@ -1036,6 +1661,12 @@ impl App {
          }
      }
  
@@ -19234,7 +19913,7 @@ index 301e984..34faaad 100644
      /// puts the screens' arrangement and the window scale to use, sizing the window to them
      fn apply_layout(&mut self) {
          if let Some(backend) = &mut self.backend {
-@@ -1049,8 +1673,9 @@ impl App {
+@@ -1049,8 +1680,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -19245,7 +19924,7 @@ index 301e984..34faaad 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1238,6 +1863,13 @@ impl App {
+@@ -1238,6 +1870,13 @@ impl App {
                      self.apply_settings();
                  }
              }
@@ -19259,7 +19938,7 @@ index 301e984..34faaad 100644
              Action::ChooseBackground => {
                  let picked = rfd::FileDialog::new()
                      .set_title("A picture for the library")
-@@ -1353,11 +1985,15 @@ impl App {
+@@ -1353,11 +1992,15 @@ impl App {
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
          let playing = self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
@@ -19278,7 +19957,7 @@ index 301e984..34faaad 100644
          if fast {
              // the output waits out fast forward instead of running dry
              if let Some(audio) = &self.audio {
-@@ -1385,7 +2021,7 @@ impl App {
+@@ -1385,7 +2028,7 @@ impl App {
  
          self.next_frame += FRAME_TIME;
          if fast {
@@ -19287,7 +19966,7 @@ index 301e984..34faaad 100644
                  // n frames in one frame's time, never more than a frame behind
                  Some(times) => (self.next_frame - FRAME_TIME + FRAME_TIME / times).max(Instant::now() - FRAME_TIME),
                  // nothing to wait for
-@@ -1424,7 +2060,12 @@ impl App {
+@@ -1424,7 +2067,12 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -19301,7 +19980,7 @@ index 301e984..34faaad 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1443,19 +2084,131 @@ impl App {
+@@ -1443,19 +2091,132 @@ impl App {
  
      /// runs one frame of the game
      fn emulate(&mut self) {
@@ -19386,6 +20065,7 @@ index 301e984..34faaad 100644
 +        // camera has the stick to itself), and L2 or R2 use the spare item, which a 3DS does by touching it
 +        if zakuro_core::odyssey::fits(&game.system) && matches!(self.land_place, Some(land::Place::Level { .. })) {
 +            use zakuro_core::services::hid::PadState;
++            game.system.freecam.click = self.gamepads.holding(gilrs::Button::LeftThumb) || self.v_down;
 +            if game.system.freecam.mode == zakuro_core::freecam::Mode::Off && input.c_stick_x.abs() > 0.5 {
 +                input.buttons |= if input.c_stick_x > 0.0 { PadState::RIGHT } else { PadState::LEFT };
 +            }
@@ -19434,7 +20114,7 @@ index 301e984..34faaad 100644
          // the overlay reads the game the program was built on, not another one its library opened
          let ours = self.linked.as_ref().is_none_or(|linked| game.system.title.as_ref().is_some_and(|title| title.program_id() == linked.program_id()));
          if let Some(overlay) = self.overlay.as_mut().filter(|_| ours) {
-@@ -1611,6 +2364,11 @@ impl App {
+@@ -1611,6 +2372,11 @@ impl App {
      fn save_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -19446,7 +20126,7 @@ index 301e984..34faaad 100644
          let Some(game) = &mut self.game else { return };
          let started = Instant::now();
          let saved = game.system.save_state().and_then(|bytes| {
-@@ -1622,6 +2380,8 @@ impl App {
+@@ -1622,6 +2388,8 @@ impl App {
          });
          match saved {
              Ok(()) => {
@@ -19455,7 +20135,7 @@ index 301e984..34faaad 100644
                  log::info!("saved the state to {} in {:?}", path.display(), started.elapsed());
                  self.menus.toast = Some((format!("Saved to slot {slot}"), Instant::now()));
              }
-@@ -1635,17 +2395,22 @@ impl App {
+@@ -1635,17 +2403,22 @@ impl App {
      fn load_state(&mut self) {
          let slot = self.menus.slot;
          let Some(path) = self.state_path(slot) else { return };
@@ -19480,7 +20160,7 @@ index 301e984..34faaad 100644
                  self.menus.menu_open = false;
                  // the overlay's line was about the memory b4, the next frame gives the one about the state
                  self.overlay_corner = None;
-@@ -1658,6 +2423,300 @@ impl App {
+@@ -1658,6 +2431,300 @@ impl App {
          self.next_frame = Instant::now();
      }
  
@@ -19781,18 +20461,19 @@ index 301e984..34faaad 100644
      /// the file of the running game's cheats
      fn cheats_path(&self) -> Option<PathBuf> {
          let program_id = self.game.as_ref()?.system.title.as_ref()?.program_id();
-@@ -1683,6 +2742,10 @@ impl App {
+@@ -1683,6 +2750,11 @@ impl App {
              .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
              .map(ago);
          let program_id = self.program_id();
 +        let panel = self.panel_shown();
 +        let level = self.game.as_ref().filter(|_| matches!(self.land_place, Some(land::Place::Level { .. })));
-+        let shown = level.map(|game| game.system.shown());
++        let map = self.game.as_ref().filter(|_| self.land_place == Some(land::Place::Map));
++        let shown = level.map(|game| game.system.shown()).or_else(|| map.map(|game| game.system.shown_on_map()));
 +        let shape = (self.view().map_or_else(|| self.screens(), |view| view.layout), self.shown_orientation().screen_orientation(), self.shown_top_width());
          let (Some(gui), Some(window)) = (&mut self.gui, &self.window) else { return Overlay::default() };
          let show_fps = self.settings.show_fps;
          let game = self.game.as_ref().map(|game| (game.name.clone(), game.fps, game.system.recompiled.is_some()));
-@@ -1701,9 +2764,17 @@ impl App {
+@@ -1701,9 +2773,17 @@ impl App {
              game.system.cheats.iter().map(|cheat| (cheat.name.clone(), cheat.enabled, cheat.notes.join("\n"), cheat.builtin)).collect::<Vec<_>>()
          });
          let corner = self.overlay_corner.clone().filter(|_| game.is_some());
@@ -19810,7 +20491,7 @@ index 301e984..34faaad 100644
              match &game {
                  Some((name, fps, recompiled)) => {
                      actions.extend(menus.game(ui, name, program_id, show_fps.then_some(*fps), *recompiled, fast, jobs, waiting.len(), saved.as_deref()));
-@@ -1725,6 +2796,9 @@ impl App {
+@@ -1725,6 +2805,9 @@ impl App {
              if let Some(request) = &keyboard {
                  actions.extend(menus.keyboard(ui.ctx(), request));
              }
