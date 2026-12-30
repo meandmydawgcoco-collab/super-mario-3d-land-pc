@@ -22,8 +22,10 @@ Odyssey options, BETA: this part is new, expect a rough edge here and there. The
     On, with your Odyssey files  the same moves with Mario's real Odyssey animations and the real Cappy, read from
                                your own copy of Super Mario Odyssey: pick the folder with its files (romfs)
   Cappy ........................ on or off. Off keeps the cap on Mario's head, all other moves stay
-  Captures ..................... throw Cappy at a Goomba, Paragoomba, Bullet Bill, Banzai Bill or Cheep Cheep and Mario
-                                 takes it over. A jumps, flies up or swims up, X or Y is faster (or down in the water), crouch lets go
+  Captures ..................... throw Cappy at a Goomba, Paragoomba, Bullet Bill, Banzai Bill, Cheep Cheep, Hammer Bro,
+                                 Boomerang Bro, Chain Chomp or Lava Bubble and Mario takes it over. A jumps, flies up, swims up or
+                                 leaps out of the lava. X or Y is faster, dives, throws a hammer or boomerang, or makes the Chain
+                                 Chomp dash. Crouch lets go
   Quicker pipes ................ roll or ground pound into a pipe to go straight in. With Odyssey's pipe sounds if you picked your files
   Odyssey sounds ............... Mario's moves, Cappy, pipes and water sound like in Odyssey. Only with your Odyssey files:
                                it reads the folder SoundData next to ObjectData. Luigi keeps his own voice
@@ -32,7 +34,7 @@ Odyssey options, BETA: this part is new, expect a rough edge here and there. The
   Camera
     The game's own / Free / Behind Mario ... the right stick turns it. Some places keep the game's own camera.
   Camera with bosses ........... the same as everywhere, from above, or the game's own, for Boom Boom, Pom Pom and Bowser
-  Power Moons .................. with your Odyssey files: three to five in every level, 351 in all, each with its own title.
+  Power Moons .................. with your Odyssey files: seven to nine in every level, 731 in all, each with its own title.
                                For Mario or Cappy to take. From the next start on.
                                The ones you found are in odyssey-moons.txt, in the folder with your saves
   Buried moons ................. from World 2 on, most levels have a moon under the ground: ground pound where the signal is quickest
