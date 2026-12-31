@@ -15,18 +15,21 @@ Controls: your controller works like the 3DS's buttons.
   F11 .................. full screen on / off
 
 Odyssey options, BETA: this part is new, expect a rough edge here and there. The rest of the game isn't beta.
-(off unless you turn them on, and you can change them any time, also in a level):
+(Mario's moves are off unless you turn them on, and you can change them any time, also in a level):
   Mario moves like in Odyssey
     Off ....................... the game exactly as it is
     On ........................ Odyssey's moves with animations made for this, no other files needed
     On, with your Odyssey files  the same moves with Mario's real Odyssey animations and the real Cappy, read from
                                your own copy of Super Mario Odyssey: pick the folder with its files (romfs)
   Cappy ........................ on or off. Off keeps the cap on Mario's head, all other moves stay
+  Homing throw ................. a second throw sends Cappy after the nearest enemy, off by default
   Captures ..................... throw Cappy at a Goomba, Paragoomba, Bullet Bill, Banzai Bill, Cheep Cheep, Hammer Bro,
                                  Boomerang Bro, Chain Chomp or Lava Bubble and Mario takes it over. A jumps, flies up, swims up or
                                  leaps out of the lava. X or Y is faster, dives, throws a hammer or boomerang, or makes the Chain
                                  Chomp dash. Crouch lets go
   Quicker pipes ................ roll or ground pound into a pipe to go straight in. With Odyssey's pipe sounds if you picked your files
+  Quicker cannons .............. ground pound into a cannon to go straight in. On from the start
+  Quick buttons ................ what Mario does shows up a little sooner after a press. On from the start
   Odyssey sounds ............... Mario's moves, Cappy, pipes and water sound like in Odyssey. Only with your Odyssey files:
                                it reads the folder SoundData next to ObjectData. Luigi keeps his own voice
   Cappy with every power-up .... fire, Tanooki, boomerang and the rest too: X throws Cappy then, Y stays the power-up's own
@@ -38,17 +41,34 @@ Odyssey options, BETA: this part is new, expect a rough edge here and there. The
                                For Mario or Cappy to take. From the next start on.
                                The ones you found are in odyssey-moons.txt, in the folder with your saves
   Buried moons ................. from World 2 on, most levels have a moon under the ground: ground pound where the signal is quickest
-  Moons open the gates ......... levels locked behind Star Medals also open with that many Power Moons
+  Moons open the gates ......... levels locked behind Star Medals also open with that many Power Moons,
+                                 the world map shows how many each one needs
   Odyssey health ............... with your Odyssey files: three hits, no small Mario and no power-ups. A coin gives one back,
                                a power-up all three. A Life-Up Heart makes it six. The star still makes Mario invincible
   Bubble rescue ................ a fall into a pit costs one heart or the power-up, and a bubble brings Mario back. Not out of lava
+  Through Mario's eyes ......... click the left stick (V on a keyboard) to look around the way Mario sees it
   Mini map ..................... the level around Mario from above, with coins, Star Medals, moons, enemies, pipes and flags
+  No timer ..................... no clock in the corner and no time running out
   Speedrun timer ............... times every level to the flagpole. The best ones are in odyssey-times.txt, next to the moons
   Ghost of the best run ........ your fastest run through a level comes along as a ghost, from the second time on
   Snapshot mode ................ down on the D-pad stops the game for a picture. Sticks move and turn, L and R zoom,
                                left and right tilt, X starts over, B goes on
   Daredevil / Moon gravity / Night ... one hit and it's over / jumps like in the Moon Kingdom / the sun is down everywhere
+  No autoscrolling ............. levels that move on by themselves wait for Mario
   Super speed / Mirror mode .... Mario runs almost twice as fast / every level the other way round, left is right
+
+New worlds (the Claude world starts out on, the others off; all need your Odyssey files and Real Odyssey):
+  The Claude world ............. eight original levels on a page of their own: turn on the Power Moons, start the game again
+                               and press X (S on a keyboard) on the world map. Left and right pick a level, A plays, Y is the
+                               Toad House with outfits for coins. Its songs were made with Suno AI, they're in "claude-music"
+  Odyssey's music in the Claude world ... your Odyssey files' music there instead of our songs
+  Odyssey's kingdoms ........... World 2 on the same page (R): the Cap Kingdom, built from your own files
+  New bosses ................... Knucklotec and Madame Broode on four airships
+  Power lines, Zippers, Old-school walls ... throw Cappy at the light or the tab, or walk into the pipe on the wall
+  Hints ........................ through Mario's eyes, medals and moons still to find light up
+  Coins instead of lives ....... a lost try costs 10 coins and no life
+  Enemies ...................... regular, extra, high or extreme
+  Captures now also ............ Koopa Troopa, Dry Bones, Spiny, Bob-omb, Thwomp, Pokey, Boo and Blooper
 
 Moves:
   Run without holding a button, double and triple jump, longer long jump, high backflip and side flip
@@ -72,6 +92,7 @@ More pages in the same menu (hold Back or press F2; they need the European versi
   Controls .... swap LB/RB with LT/RT, and vibration. Both off unless you turn them on
   Teleport .... to spots in the level you're in, or to any level. What you finish counts for the level you went in by
   Leftovers ... a room with 18 things that are in the game's files but in almost none of its levels
+  Cheats ...... infinite lives, infinite health (Odyssey's or the game's own), stop the clock, game speed
   Debug ....... for when you're stuck: back to safe ground, lift Mario up, give up this try, pick a power-up
   For nerds ... odd things Nintendo left in the game
 
